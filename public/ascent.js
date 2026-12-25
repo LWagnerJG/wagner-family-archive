@@ -434,8 +434,7 @@
     nav.id = "gallery-nav";
     nav.setAttribute("aria-label", "Archive views");
     nav.innerHTML = [
-      ["tree", "Tree"],
-      ["wheel", "360°"],
+      ["wheel", "Tree"],
       ["stories", "Stories"],
       ["places", "Places"],
       ["search", "Search"],
@@ -446,11 +445,7 @@
       const b = e.target.closest("[data-gnav]");
       if (!b) return;
       const id = b.dataset.gnav;
-      if (id === "tree") {
-        const t = document.querySelector('#view-switcher [data-view="tree"]');
-        if (archive.state.view !== "tree" && t) t.click();
-        showTree();
-      } else if (id === "wheel") showWheel();
+      if (id === "wheel") showWheel();
       else if (id === "stories") goView("chronicle", "stories");
       else if (id === "places") goView("places", "places");
       else if (id === "search") {
@@ -492,7 +487,7 @@
           else if (document.body.classList.contains("gallery-on-wheel")) setNavActive("wheel");
           else if (archive.state.view === "chronicle") setNavActive("stories");
           else if (archive.state.view === "places") setNavActive("places");
-          else setNavActive("tree");
+          else setNavActive("wheel");
         }
       }
     });
@@ -508,7 +503,7 @@
     document.body.classList.add("gallery-v41");
     buildNav();
     watchSearchClose();
-    showTree();
+    showWheel();
     window.addEventListener("resize", () => {
       if (mode === "tree" && root && !root.hidden) {
         syncViewBox();
