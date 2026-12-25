@@ -6745,3 +6745,14 @@ body { font-size: 1rem; }
   font-size: 0.625rem; background: rgba(255, 253, 248, 0.78); border-radius: 8px;
   margin-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
 }
+
+/* v42 quiet gallery pass: Stories and Places match the Tree voice on iPhone.
+   One control row, no stacked filter pills, no heavy borders. */
+@media (max-width: 640px) {
+  .chr-branch-row, .chr-era-row { display: none !important; }
+  .chr-controls { border: 0 !important; box-shadow: none !important; background: transparent !important; padding: 6px 0 2px !important; }
+  .chr-controls-row1, .chr-filter-bar { border: 0 !important; background: transparent !important; }
+  .chr-pill, .chr-era-pill, .chr-wild-pill, .chr-sort-btn { border-color: transparent !important; box-shadow: none !important; }
+  .chr-masthead { padding-bottom: 4px !important; }
+  .topbar-notable-btn .notable-label, .topbar-search-btn kbd { display: none !important; }
+}

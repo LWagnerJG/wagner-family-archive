@@ -41,7 +41,7 @@ const state = {
   activeStopIndex: -1,
   pathwayPlaying: false,
   pathwayPlayTimer: null,
-  // v36: Pop's two lines (By Blood · January & Sallady + By Name · Jasper Wagners) always render simultaneously.
+  // v36: Pop's two lines (January & Salladay + Jasper Wagners) always render simultaneously.
   notableChainId: "luke-to-brynna-closest",
   notableSharedSide: "luke",
   activeStoryId: null,
@@ -156,10 +156,10 @@ const POP_NAME_PARENTS = ["p-alfred-george-wagner", "p-virginia-boyer-wagner"];
 const POP_LINE_META = {
   blood: {
     key: "blood",
-    short: "By Blood",
-    title: "By Blood · January & Sallady",
-    banner: "BY BLOOD · JANUARY & SALLADY",
-    bannerCompact: "BY BLOOD · JANUARY",
+    short: "January & Salladay",
+    title: "January & Salladay",
+    banner: "JANUARY & SALLADY",
+    bannerCompact: "JANUARY",
     fill: "#CFA05B",
     outerFill: "#C59348",
     ink: "#785a32",
@@ -169,10 +169,10 @@ const POP_LINE_META = {
   },
   name: {
     key: "name",
-    short: "By Name",
-    title: "By Name · Jasper Wagners",
-    banner: "BY NAME · JASPER WAGNERS",
-    bannerCompact: "BY NAME · WAGNERS",
+    short: "Jasper Wagners",
+    title: "Jasper Wagners",
+    banner: "JASPER WAGNERS",
+    bannerCompact: "WAGNERS",
     fill: "#D3A766",
     outerFill: "#C99A50",
     ink: "#785a32",
@@ -193,7 +193,7 @@ function effectiveParentsOf(p) {
 function splitParentsForLayout(p, a0, a1, leafCount, inheritedPopBranch) {
   const pars = effectiveParentsOf(p);
   // v36: Pop (Steve Wagner) branches simultaneously into two named sub-arcs:
-  // Left sub-arc = By Blood · January & Sallady, Right sub-arc = By Name · Jasper Wagners
+  // Left sub-arc = January & Salladay, Right sub-arc = Jasper Wagners
   if (p.id === "p-steve-wagner") {
     const bloodIds = POP_BLOOD_PARENTS.filter((id) => byId.people.has(id));
     const nameIds = POP_NAME_PARENTS.filter((id) => byId.people.has(id));
