@@ -6759,3 +6759,7 @@ body { font-size: 1rem; }
 
 /* Tree is the 360 wheel. No Fan/Pedigree toggle. */
 .tree-hud-row { display: none !important; }
+
+/* v43: Stories one quiet control row at every width. */
+.chr-branch-row, .chr-era-row { display: none !important; }
+.chr-controls { border: 0 !important; box-shadow: none !important; background: transparent !important; }

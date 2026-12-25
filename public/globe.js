@@ -5,10 +5,10 @@ const MIN_GLOBE_ZOOM = 0.8;
 const MAX_GLOBE_ZOOM = 16;
 
 export const GLOBE_PRESETS = {
-  atlantic: { lon: -38, lat: 41, zoom: 1.8 },
+  atlantic: { lon: -38, lat: 41, zoom: 2.6 },
   europe:   { lon: 4.2, lat: 50.6, zoom: 3.6 },
   indiana:  { lon: -86.93, lat: 38.40, zoom: 9.2 },
-  all:      { lon: -38, lat: 32, zoom: 1.5 },
+  all:      { lon: -38, lat: 32, zoom: 2.2 },
 };
 
 // Curated migration pathways with chronological stops, key ancestors, significance, and per-leg proof strength
