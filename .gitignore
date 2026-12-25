@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+.env*
+*.bak*
+dist/
+.DS_Store
+.cf_token*
