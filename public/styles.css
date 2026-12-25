@@ -6756,3 +6756,6 @@ body { font-size: 1rem; }
   .chr-masthead { padding-bottom: 4px !important; }
   .topbar-notable-btn .notable-label, .topbar-search-btn kbd { display: none !important; }
 }
+
+/* Tree is the 360 wheel. No Fan/Pedigree toggle. */
+.tree-hud-row { display: none !important; }
