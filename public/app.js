@@ -1,6 +1,6 @@
 // Wagner Family Archive — Interactive Archival Web App (v14)
-import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS } from "./globe.js?v=41";
-import { ILLUSTRATED_STORIES } from "./stories.js?v=41";
+import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=44";
+import { ILLUSTRATED_STORIES } from "./stories.js?v=44";
 
 const state = {
   data: null,
@@ -37,10 +37,11 @@ const state = {
   selectedCluster: null,
   globePreset: "atlantic",
   pathwaysEnabled: true,
-  activePathwayId: "convergence",
-  activeStopIndex: -1,
+  activePathwayId: "haas",
+  activeStopIndex: 0,
   pathwayPlaying: false,
   pathwayPlayTimer: null,
+  journeyUi: { year: "", place: "", title: "", stopIndex: 0, stopCount: 0, playing: false, mode: "dwell" },
   // v36: Pop's two lines (January & Salladay + Jasper Wagners) always render simultaneously.
   notableChainId: "luke-to-brynna-closest",
   notableSharedSide: "luke",
@@ -132,7 +133,7 @@ function personMatchesBranch(p) {
 const FAMILY_FOCUS = {
   all: { root: "p-luke-wagner", label: "All Together", sub: "Luke & Nate · Brynna Hale · Meredith Hilgefort" },
   wagner: { root: "p-luke-wagner", label: "Luke & Nate Wagner", sub: "Wagner · Brittain/Boger · Haas · Wibbels" },
-  brynna: { root: "p-brynna-hale", label: "Brynna Hale & Family", sub: "Hale · Jones · Higginbotham · Mt. Carmel & Robinson, IL" },
+  brynna: { root: "p-brynna-hale", label: "Brynna Hale & Family", sub: "Mandy (Jones) · Hale · Higginbotham · Mt. Carmel & Robinson, IL" },
   meredith: { root: "p-meredith-hilgefort", label: "Meredith Hilgefort & Family", sub: "Hilgefort · Leinenbach · Friedrich · Nauman" },
 };
 function fanRootId() {
@@ -639,7 +640,7 @@ function personAvatarHtml(p, sizeClass = "") {
 }
 
 async function init() {
-  const res = await fetch("/data/archive.json?v=41");
+  const res = await fetch("/data/archive.json?v=44");
   state.data = await res.json();
 
   state.data.branches.forEach((b) => byId.branches.set(b.id, b));
@@ -893,43 +894,8 @@ function renderContextControls() {
         window.scrollTo({ top: 0, left: 0, behavior: "instant" });
       }
     }));
-  } else if (state.view === "places") {
-    ctx.innerHTML = [
-      '<div class="globe-hud-row">',
-      '  <div class="pill-segmented globe-fly-pills">',
-      '    <button class="seg-btn ' + (state.globePreset === "europe" ? "active" : "") + '" data-fly="europe">Europe</button>',
-      '    <button class="seg-btn ' + (state.globePreset === "atlantic" ? "active" : "") + '" data-fly="atlantic">Atlantic</button>',
-      '    <button class="seg-btn ' + (state.globePreset === "indiana" ? "active" : "") + '" data-fly="indiana">Indiana</button>',
-      '    <button class="seg-btn ' + (state.globePreset === "all" ? "active" : "") + '" data-fly="all">All</button>',
-      '  </div>',
-      '  <button class="pathways-toggle-btn ' + (state.pathwaysEnabled ? "active" : "") + '" id="pathways-toggle-btn" type="button" aria-pressed="' + (state.pathwaysEnabled ? "true" : "false") + '">',
-      '    <svg class="pw-ico" viewBox="0 0 16 16" fill="none"><path d="M2.5 11.5C4.5 5.2 11.5 5.2 13.5 11.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><circle cx="2.5" cy="11.5" r="1.5" fill="currentColor"/><circle cx="13.5" cy="11.5" r="1.5" fill="currentColor"/></svg>',
-      '    <span>Pathways</span>',
-      '  </button>',
-      '</div>'
-    ].join("\n");
-    ctx.querySelectorAll("[data-fly]").forEach((b) => b.addEventListener("click", () => {
-      state.globePreset = b.dataset.fly;
-      ctx.querySelectorAll("[data-fly]").forEach((el) => el.classList.toggle("active", el.dataset.fly === state.globePreset));
-      state.globe?.flyPreset(state.globePreset);
-    }));
-    document.getElementById("pathways-toggle-btn")?.addEventListener("click", () => {
-      state.pathwaysEnabled = !state.pathwaysEnabled;
-      if (state.pathwaysEnabled && !state.activePathwayId) state.activePathwayId = "all";
-      const btn = document.getElementById("pathways-toggle-btn");
-      if (btn) {
-        btn.classList.toggle("active", state.pathwaysEnabled);
-        btn.setAttribute("aria-pressed", state.pathwaysEnabled ? "true" : "false");
-      }
-      if (state.pathwaysEnabled) {
-        state.selectedPlaceId = null;
-        state.selectedCluster = null;
-        renderPlaceDrawer();
-      }
-      state.globe?.setPathways(state.pathwaysEnabled, state.activePathwayId, state.pathwaysEnabled);
-      renderPathwaysUI();
-    });
   } else {
+    // Places uses the compact journey dock inside the stage — no floating chrome-tc controls.
     ctx.innerHTML = "";
   }
   ctx.hidden = !ctx.innerHTML.trim();
@@ -987,10 +953,13 @@ function familyDockHtml() {
   const items = [];
   if (state.familyFocus === "brynna") {
     items.push({ id: "p-luke-wagner", label: "Luke Wagner", sub: "Fiancé", focus: "wagner" });
+    if (byId.people.has("p-amanda-hale")) items.push({ id: "p-amanda-hale", label: "Mandy", sub: "Brynna’s mother · Jones", focus: "brynna" });
+    if (byId.people.has("p-donna-jones")) items.push({ id: "p-donna-jones", label: "Donna Jones", sub: "Mandy’s mother · Robinson, IL", focus: "brynna" });
   } else if (state.familyFocus === "meredith") {
     items.push({ id: "p-nate-wagner", label: "Nate Wagner", sub: "Husband", focus: "wagner" });
   } else {
     if (byId.people.has("p-brynna-hale")) items.push({ id: "p-brynna-hale", label: "Brynna Hale", sub: "Luke’s fiancée", focus: "brynna" });
+    if (byId.people.has("p-amanda-hale")) items.push({ id: "p-amanda-hale", label: "Mandy", sub: "Brynna’s mother", focus: "brynna" });
     if (byId.people.has("p-meredith-hilgefort")) items.push({ id: "p-meredith-hilgefort", label: "Meredith Hilgefort", sub: "Nate’s wife", focus: "meredith" });
   }
   if (!items.length) return "";
@@ -3311,16 +3280,72 @@ function placePeople(placeId) {
   });
 }
 
+function measurePlacesCameraPadding() {
+  const host = document.getElementById("places-map");
+  if (!host) return { top: 72, bottom: 150, left: 14, right: 14 };
+  const hostRect = host.getBoundingClientRect();
+  const topbar = document.querySelector(".topbar");
+  let top = 10;
+  if (topbar) {
+    const r = topbar.getBoundingClientRect();
+    top = Math.max(10, Math.round(r.bottom - hostRect.top) + 10);
+  }
+  let bottom = 24;
+  const placeDrawer = document.querySelector("#place-drawer.open, .place-drawer.open");
+  const journeyDock = document.getElementById("journey-dock");
+  // Prefer the taller covering UI (place sheet wins over journey dock).
+  if (placeDrawer && placeDrawer.getAttribute("aria-hidden") !== "true") {
+    const r = placeDrawer.getBoundingClientRect();
+    bottom = Math.max(bottom, Math.round(hostRect.bottom - r.top) + 18);
+  } else if (journeyDock && !journeyDock.hasAttribute("hidden")) {
+    const r = journeyDock.getBoundingClientRect();
+    bottom = Math.max(bottom, Math.round(hostRect.bottom - r.top) + 16);
+  }
+  // Keep a usable map band even with large text / tall sheets.
+  const maxBottom = Math.max(80, Math.floor(hostRect.height * 0.58));
+  bottom = Math.min(bottom, maxBottom);
+  return { top, bottom, left: 14, right: 14 };
+}
+
+function refreshPlacesCamera(recenter = true) {
+  state.globe?.refreshPadding?.(recenter);
+}
+
 function renderPlacesView() {
   const stage = document.getElementById("stage");
+  const pathways = listPathways();
+  if (!pathways.some((p) => p.id === state.activePathwayId)) {
+    state.activePathwayId = pathways[0]?.id || "haas";
+  }
+  state.activeStopIndex = 0;
+  state.pathwayPlaying = false;
+
   stage.innerHTML = `
     <div class="places-stage">
       <div id="places-map" class="globe-host"></div>
-      <div id="pathways-bar" class="pathways-bar" aria-hidden="true"></div>
-      <div id="pathways-legend" class="pathways-legend" aria-hidden="true"></div>
+      <div class="journey-dock" id="journey-dock" aria-label="Migration journey">
+        <div class="journey-picker-row">
+          <label class="journey-picker-label" for="journey-pathway">Pathway</label>
+          <select id="journey-pathway" class="journey-pathway-select" aria-label="Choose a migration pathway">
+            ${pathways.map((p) => `<option value="${esc(p.id)}" ${p.id === state.activePathwayId ? "selected" : ""}>${esc(p.label)} · ${esc(p.era)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="journey-readout">
+          <div class="journey-year" id="journey-year">—</div>
+          <div class="journey-place" id="journey-place">Choose a pathway</div>
+        </div>
+        <div class="journey-scrub-row">
+          <div class="journey-track" id="journey-track" role="slider" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" tabindex="0"></div>
+          <div class="journey-controls">
+            <button type="button" class="journey-btn journey-play" id="journey-play" aria-label="Play journey">▶</button>
+            <button type="button" class="journey-btn journey-replay" id="journey-replay" aria-label="Replay from start">↻</button>
+          </div>
+        </div>
+      </div>
       <aside id="place-drawer" class="place-drawer" aria-hidden="true"></aside>
     </div>
   `;
+
   if (state.globe) { state.globe.destroy(); state.globe = null; }
   const host = document.getElementById("places-map");
   state.globe = createArchivalGlobe(host, {
@@ -3331,23 +3356,35 @@ function renderPlacesView() {
     getBranch: () => state.branch,
     getBranchColor: (bid) => getBranch(bid).color,
     getSelectedPlaceId: () => state.selectedPlaceId,
-    initialPathwaysEnabled: state.pathwaysEnabled,
+    getCameraPadding: measurePlacesCameraPadding,
+    initialPathwaysEnabled: true,
     initialPathwayId: state.activePathwayId,
-    initialStopIndex: state.activeStopIndex,
+    initialStopIndex: 0,
     onSelectPathway: (pid) => {
-      stopPathwayPlay();
-      state.pathwaysEnabled = true;
       state.activePathwayId = pid;
-      state.activeStopIndex = -1;
-      const btn = document.getElementById("pathways-toggle-btn");
-      if (btn) { btn.classList.add("active"); btn.setAttribute("aria-pressed", "true"); }
-      state.globe?.setPathways(true, pid, true, -1);
-      renderPathwaysUI();
+      state.selectedPlaceId = null;
+      state.selectedCluster = null;
+      renderPlaceDrawer();
+      state.globe?.selectPathway(pid, { play: false });
+      syncJourneyDockSelect();
     },
     onSelectWaypoint: (pw, wp, idx) => {
       state.activePathwayId = pw.id;
-      state.activeStopIndex = typeof idx === "number" ? idx : -1;
-      renderPathwaysUI(wp);
+      state.activeStopIndex = typeof idx === "number" ? idx : 0;
+      applyJourneyUi({
+        pathway: pw,
+        stop: wp,
+        stopIndex: state.activeStopIndex,
+        stopCount: pw.waypoints.length,
+        playing: false,
+        mode: "dwell",
+      });
+    },
+    onJourneyUpdate: (payload) => {
+      state.activePathwayId = payload.pathway?.id || state.activePathwayId;
+      state.activeStopIndex = payload.stopIndex ?? 0;
+      state.pathwayPlaying = !!payload.playing;
+      applyJourneyUi(payload);
     },
     onZoomChange: (z) => {
       const ro = document.getElementById("zoom-readout");
@@ -3355,160 +3392,126 @@ function renderPlacesView() {
       if (state.view === "places") updateMobileZoomReset(Math.abs(z - 1.8) > 0.25);
     },
     onSelectCluster: (cluster) => {
+      state.globe?.pauseJourney?.();
+      state.pathwayPlaying = false;
       state.selectedCluster = cluster;
       state.selectedPlaceId = cluster.items[0]?.pl?.id || null;
       renderPlaceDrawer();
-      renderPathwaysUI();
+      updateJourneyDockVisibility();
+      // Sheet paints first; then camera pads above it so the pin stays visible.
+      requestAnimationFrame(() => refreshPlacesCamera(true));
     },
     onClearSelection: () => {
       state.selectedPlaceId = null;
       state.selectedCluster = null;
       renderPlaceDrawer();
-      renderPathwaysUI();
+      updateJourneyDockVisibility();
+      requestAnimationFrame(() => refreshPlacesCamera(true));
     },
   });
+
+  bindJourneyDock();
+  // Wait for layout (header + dock) before first camera frame.
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      state.globe?.selectPathway(state.activePathwayId, { play: false });
+    });
+  });
+
   if (state.selectedPlaceId && byId.places.has(state.selectedPlaceId)) {
-    const pl = byId.places.get(state.selectedPlaceId);
-    state.globe.flyTo(pl.lng, pl.lat, 9.2, 650);
     renderPlaceDrawer();
-  }
-  renderPathwaysUI();
-}
-
-function stopPathwayPlay() {
-  state.pathwayPlaying = false;
-  if (state.pathwayPlayTimer) {
-    clearInterval(state.pathwayPlayTimer);
-    state.pathwayPlayTimer = null;
+    updateJourneyDockVisibility();
   }
 }
 
-function stepPathwayStop(delta) {
-  const pw = MIGRATION_PATHWAYS.find((p) => p.id === state.activePathwayId) || MIGRATION_PATHWAYS[0];
-  if (!pw) return;
-  if (state.activePathwayId === "all") {
-    state.activePathwayId = pw.id;
-    state.activeStopIndex = 0;
-  } else {
-    const cur = state.activeStopIndex < 0 ? (delta > 0 ? -1 : 0) : state.activeStopIndex;
-    state.activeStopIndex = (cur + delta + pw.waypoints.length) % pw.waypoints.length;
-  }
-  state.globe?.focusStop(pw.id, state.activeStopIndex);
+function syncJourneyDockSelect() {
+  const sel = document.getElementById("journey-pathway");
+  if (sel && state.activePathwayId) sel.value = state.activePathwayId;
 }
 
-function togglePathwayPlay() {
-  if (state.pathwayPlaying) { stopPathwayPlay(); renderPathwaysUI(); return; }
-  const pw = MIGRATION_PATHWAYS.find((p) => p.id === state.activePathwayId) || MIGRATION_PATHWAYS[0];
-  if (!pw) return;
-  state.activePathwayId = pw.id;
-  state.pathwayPlaying = true;
-  state.activeStopIndex = (state.activeStopIndex < 0 || state.activeStopIndex >= pw.waypoints.length - 1) ? 0 : state.activeStopIndex + 1;
-  state.globe?.focusStop(pw.id, state.activeStopIndex);
-  state.pathwayPlayTimer = setInterval(() => {
-    if (!state.pathwayPlaying || state.view !== "places" || !state.pathwaysEnabled) { stopPathwayPlay(); return; }
-    const curPw = MIGRATION_PATHWAYS.find((p) => p.id === state.activePathwayId);
-    if (!curPw || state.activeStopIndex >= curPw.waypoints.length - 1) { stopPathwayPlay(); renderPathwaysUI(); return; }
-    state.activeStopIndex += 1;
-    state.globe?.focusStop(curPw.id, state.activeStopIndex);
-  }, 3200);
+function updateJourneyDockVisibility() {
+  const dock = document.getElementById("journey-dock");
+  if (!dock) return;
+  const placeOpen = !!(state.selectedPlaceId || state.selectedCluster);
+  dock.hidden = placeOpen;
+  dock.setAttribute("aria-hidden", placeOpen ? "true" : "false");
 }
 
-function renderPathwaysUI(focusedWp = null) {
-  const bar = document.getElementById("pathways-bar");
-  const leg = document.getElementById("pathways-legend");
-  if (!bar || !leg) return;
-  if (!state.pathwaysEnabled) {
-    stopPathwayPlay();
-    bar.classList.remove("open"); bar.setAttribute("aria-hidden", "true"); bar.innerHTML = "";
-    leg.classList.remove("open"); leg.setAttribute("aria-hidden", "true"); leg.innerHTML = "";
-    return;
+function applyJourneyUi(payload) {
+  const stop = payload.stop || payload.travelingTo || null;
+  const yearEl = document.getElementById("journey-year");
+  const placeEl = document.getElementById("journey-place");
+  const playBtn = document.getElementById("journey-play");
+  const track = document.getElementById("journey-track");
+  if (!yearEl || !placeEl) return;
+
+  const year = stop?.year || "—";
+  const place = stop?.name || "";
+  const traveling = payload.mode === "travel" && payload.travelingTo;
+  yearEl.textContent = year;
+  placeEl.textContent = traveling ? ("En route to " + place) : place;
+  placeEl.classList.toggle("is-traveling", !!traveling);
+
+  state.journeyUi = {
+    year,
+    place,
+    title: payload.pathway?.title || "",
+    stopIndex: payload.stopIndex || 0,
+    stopCount: payload.stopCount || 0,
+    playing: !!payload.playing,
+    mode: payload.mode || "dwell",
+  };
+
+  if (playBtn) {
+    playBtn.textContent = payload.playing ? "❚❚" : "▶";
+    playBtn.setAttribute("aria-label", payload.playing ? "Pause journey" : "Play journey");
+    playBtn.classList.toggle("is-playing", !!payload.playing);
   }
-  bar.innerHTML = '<div class="pathways-strip" role="tablist" aria-label="Migration pathways">'
-    + '<button class="pw-pill ' + (state.activePathwayId === "all" ? "active" : "") + '" data-pw="all" type="button">All 6 Paths</button>'
-    + MIGRATION_PATHWAYS.map((pw) => '<button class="pw-pill ' + (state.activePathwayId === pw.id ? "active" : "") + '" data-pw="' + pw.id + '" type="button"><span class="pw-dot" style="background:' + pw.color + '"></span>' + esc(pw.label) + '</button>').join("")
-    + '</div>';
-  bar.classList.add("open"); bar.setAttribute("aria-hidden", "false");
-  bar.querySelectorAll("[data-pw]").forEach((b) => b.addEventListener("click", () => {
-    stopPathwayPlay();
-    state.activePathwayId = b.dataset.pw;
-    state.activeStopIndex = -1;
-    state.globe?.setPathways(true, state.activePathwayId, true, -1);
-    renderPathwaysUI();
-  }));
-  if (Boolean(state.selectedCluster || state.selectedPlaceId)) {
-    leg.classList.remove("open"); leg.setAttribute("aria-hidden", "true"); return;
-  }
-  const proofLegendHtml = '<div class="pw-proof-legend" aria-label="Proof strength key">'
-    + '<span class="pw-key-item"><i class="pw-line-solid"></i>Primary record</span>'
-    + '<span class="pw-key-item"><i class="pw-line-dashed"></i>Thin bridge</span>'
-    + '<span class="pw-key-item"><i class="pw-line-dotted"></i>Family memory</span></div>';
-  const activePw = MIGRATION_PATHWAYS.find((p) => p.id === state.activePathwayId);
-  if (activePw) {
-    const activeIdx = state.activeStopIndex;
-    const stopWp = activeIdx >= 0 ? activePw.waypoints[activeIdx] : focusedWp;
-    const stopsHtml = activePw.waypoints.map((wp, idx) => {
-      const isAct = idx === activeIdx;
-      const isThin = wp.proof === "thinBridge";
-      const isFam = wp.proof === "family";
-      return '<button class="pw-stop-card ' + (isAct ? "is-active " : "") + (isThin ? "is-thin" : isFam ? "is-family" : "") + '" data-pw-stop="' + idx + '" type="button">'
-        + '<div class="pw-stop-top"><span class="pw-stop-num" style="background:' + (isThin ? "#D97706" : activePw.color) + '">' + (idx + 1) + '</span>'
-        + '<span class="pw-stop-year">' + esc(wp.year) + '</span>'
-        + (isThin ? '<span class="pw-stop-tag thin">Thin bridge</span>' : isFam ? '<span class="pw-stop-tag fam">Family</span>' : "")
-        + '</div><div class="pw-stop-place">' + esc(wp.name) + '</div>'
-        + '<div class="pw-stop-anc">' + esc(wp.ancestors || "") + '</div></button>';
-    }).join("");
-    const detailHtml = stopWp
-      ? '<div class="pw-stop-detail ' + (stopWp.proof === "thinBridge" ? "is-thin" : "") + '">'
-        + '<div class="pw-stop-detail-head"><strong>' + esc(stopWp.name) + '</strong><span>' + esc(stopWp.year) + '</span>'
-        + (stopWp.placeId && byId.places.has(stopWp.placeId) ? '<button class="pw-open-place" data-pw-open-place="' + stopWp.placeId + '" type="button">Place ↗</button>' : "")
-        + '</div><p class="pw-stop-detail-sig">' + esc(stopWp.significance || activePw.summary) + '</p>'
-        + (stopWp.bridgeNote ? '<div class="pw-bridge-callout">⚠ ' + esc(stopWp.bridgeNote) + '</div>' : "") + '</div>'
-      : '<div class="pw-leg-sub">' + esc(activePw.summary) + ' · ' + esc(activePw.era) + '</div>';
-    leg.innerHTML = '<div class="pw-leg-head"><span class="pw-dot" style="background:' + activePw.color + '"></span>'
-      + '<strong class="pw-leg-title">' + esc(activePw.title) + '</strong>'
-      + '<div class="pw-controls">'
-      + '<button class="pw-ctrl-btn" id="pw-prev" type="button" aria-label="Previous stop">‹</button>'
-      + '<button class="pw-ctrl-btn pw-play-btn ' + (state.pathwayPlaying ? "playing" : "") + '" id="pw-play" type="button">' + (state.pathwayPlaying ? "Pause" : "▶ Play") + '</button>'
-      + '<button class="pw-ctrl-btn" id="pw-next" type="button" aria-label="Next stop">›</button>'
-      + '<button class="pw-ctrl-btn" id="pw-fit" type="button" title="Frame full route">Full</button>'
-      + '<button class="pw-leg-close" id="pw-leg-close" type="button" aria-label="Hide pathways">×</button></div></div>'
-      + detailHtml + '<div class="pw-timeline-rail" id="pw-timeline-rail">' + stopsHtml + '</div>' + proofLegendHtml;
-  } else {
-    leg.innerHTML = '<div class="pw-leg-head"><span class="pw-dot" style="background:#B3833A"></span>'
-      + '<strong class="pw-leg-title">6 Family Migration Pathways</strong>'
-      + '<button class="pw-leg-close" id="pw-leg-close" type="button" aria-label="Hide pathways">×</button></div>'
-      + '<div class="pw-leg-sub">Europe &amp; Colonial America → Indiana &amp; Illinois · Tap a pathway above to explore its interactive timeline</div>' + proofLegendHtml;
-  }
-  leg.classList.add("open"); leg.setAttribute("aria-hidden", "false");
-  leg.querySelectorAll("[data-pw-stop]").forEach((btn) => btn.addEventListener("click", () => {
-    stopPathwayPlay();
-    const idx = Number(btn.dataset.pwStop);
-    state.activeStopIndex = idx;
-    state.globe?.focusStop(state.activePathwayId, idx);
-  }));
-  leg.querySelector("[data-pw-open-place]")?.addEventListener("click", (e) => {
-    const plId = e.currentTarget.dataset.pwOpenPlace;
-    if (plId && byId.places.has(plId)) {
-      const pl = byId.places.get(plId);
-      state.selectedPlaceId = plId;
-      state.selectedCluster = { items: [{ pl, count: placePeople(plId).length }], label: pl.name };
-      renderPlaceDrawer(); renderPathwaysUI();
+
+  if (track) {
+    const n = Math.max(1, payload.stopCount || 1);
+    const idx = Math.max(0, Math.min(n - 1, payload.stopIndex || 0));
+    track.setAttribute("aria-valuemax", String(n - 1));
+    track.setAttribute("aria-valuenow", String(idx));
+    const dots = [];
+    for (let i = 0; i < n; i++) {
+      dots.push('<button type="button" class="journey-dot' + (i === idx ? " is-active" : "") + (i < idx ? " is-passed" : "") + '" data-jstop="' + i + '" aria-label="Stop ' + (i + 1) + '"></button>');
+      if (i < n - 1) dots.push('<span class="journey-seg' + (i < idx ? " is-passed" : "") + '"></span>');
     }
+    track.innerHTML = dots.join("");
+    track.querySelectorAll("[data-jstop]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const i = Number(btn.dataset.jstop);
+        state.globe?.focusStop(state.activePathwayId, i);
+      });
+    });
+  }
+  syncJourneyDockSelect();
+  updateJourneyDockVisibility();
+}
+
+function bindJourneyDock() {
+  const sel = document.getElementById("journey-pathway");
+  sel?.addEventListener("change", () => {
+    const id = sel.value;
+    state.activePathwayId = id;
+    state.selectedPlaceId = null;
+    state.selectedCluster = null;
+    renderPlaceDrawer();
+    updateJourneyDockVisibility();
+    requestAnimationFrame(() => {
+      state.globe?.selectPathway(id, { play: false });
+      // Auto-start once the earliest stop is framed in the visible map band.
+      setTimeout(() => state.globe?.playJourney?.(), 520);
+    });
   });
-  document.getElementById("pw-prev")?.addEventListener("click", () => { stopPathwayPlay(); stepPathwayStop(-1); });
-  document.getElementById("pw-next")?.addEventListener("click", () => { stopPathwayPlay(); stepPathwayStop(1); });
-  document.getElementById("pw-play")?.addEventListener("click", togglePathwayPlay);
-  document.getElementById("pw-fit")?.addEventListener("click", () => {
-    stopPathwayPlay(); state.activeStopIndex = -1; state.globe?.fitPathway(state.activePathwayId); renderPathwaysUI();
+  document.getElementById("journey-play")?.addEventListener("click", () => {
+    if (state.globe?.isJourneyPlaying?.()) state.globe.pauseJourney();
+    else state.globe?.playJourney?.();
   });
-  document.getElementById("pw-leg-close")?.addEventListener("click", () => {
-    stopPathwayPlay(); state.pathwaysEnabled = false;
-    const btn = document.getElementById("pathways-toggle-btn");
-    if (btn) { btn.classList.remove("active"); btn.setAttribute("aria-pressed", "false"); }
-    state.globe?.setPathways(false, state.activePathwayId, false, -1); renderPathwaysUI();
+  document.getElementById("journey-replay")?.addEventListener("click", () => {
+    state.globe?.replayJourney?.();
   });
-  const actCard = leg.querySelector(".pw-stop-card.is-active");
-  if (actCard) actCard.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
 }
 
 function pmZoomBy(factor) {
@@ -3516,8 +3519,12 @@ function pmZoomBy(factor) {
 }
 
 function fitPlacesMap() {
-  state.globePreset = "atlantic";
-  state.globe?.flyPreset("atlantic");
+  state.globe?.replayJourney?.();
+  state.globe?.pauseJourney?.();
+  const pw = getPathwayById(state.activePathwayId);
+  if (pw?.waypoints?.[0]) {
+    state.globe?.focusStop(state.activePathwayId, 0);
+  }
 }
 
 function renderPlaceDrawer() {
@@ -3529,6 +3536,7 @@ function renderPlaceDrawer() {
     el.classList.remove("open");
     el.setAttribute("aria-hidden", "true");
     el.innerHTML = "";
+    updateJourneyDockVisibility();
     return;
   }
 
@@ -3536,12 +3544,10 @@ function renderPlaceDrawer() {
   const primary = placeList[0];
   const placeIds = new Set(placeList.map((pl) => pl.id));
 
-  // Deduplicated ancestors across all places in this pin/cluster
   const pplMap = new Map();
   placeList.forEach((pl) => placePeople(pl.id).forEach((p) => pplMap.set(p.id, p)));
   const ppl = Array.from(pplMap.values()).sort((a, b) => (a.generation ?? 99) - (b.generation ?? 99));
 
-  // Linked archival photos / sources from this region
   const srcs = state.data.sources.filter((s) => placeIds.has(s.placeId) && matchesBranch(s.branch));
   const photoSrcs = srcs.filter((s) => s.image);
 
@@ -3549,10 +3555,10 @@ function renderPlaceDrawer() {
   const title = isMulti ? (cluster.label + " Region") : primary.name;
   const relWord = ppl.length === 1 ? "relative" : "relatives";
   const subtitle = isMulti
-    ? (placeList.length + " archival locations · " + ppl.length + " " + relWord)
+    ? (placeList.length + " locations · " + ppl.length + " " + relWord)
     : ((primary.region || "") + " · " + ppl.length + " " + relWord);
   const desc = isMulti
-    ? ("Includes " + placeList.slice(0, 5).map((pl) => pl.shortName || pl.name).join(", ") + (placeList.length > 5 ? " and " + (placeList.length - 5) + " more." : "."))
+    ? ("Includes " + placeList.slice(0, 4).map((pl) => pl.shortName || pl.name).join(", ") + (placeList.length > 4 ? "…" : ""))
     : (primary.description || "");
 
   el.innerHTML = `
@@ -3562,30 +3568,26 @@ function renderPlaceDrawer() {
       <div class="drawer-eyebrow">${esc(subtitle)}</div>
       <h3 class="place-drawer-title">${esc(title)}</h3>
       ${desc ? `<p class="place-drawer-desc">${esc(desc)}</p>` : ""}
-      <div class="place-sheet-actions">
-        <button class="pill pill-sm place-zoom-btn" id="place-zoom-closer">Zoom in closer</button>
-        <button class="pill pill-sm place-zoom-btn" id="place-back-state">Back to State</button>
-      </div>
     </div>
-
     <div class="place-sheet-scroll">
       <div class="rel-group-title">Who was here (${ppl.length})</div>
       <div class="place-people-list">
-        ${ppl.map((p) => `
+        ${ppl.slice(0, 12).map((p) => `
           <button class="rel-card place-person-card" data-jump-person="${p.id}">
             ${personAvatarHtml(p, "avatar-xs")}
             <div class="place-person-meta">
               <div class="rc-name">${esc(p.name)}</div>
-              <div class="rc-sub">Gen ${p.generation} · ${esc(lifespan(p) || p.relationship)}</div>
+              <div class="rc-sub">${esc(lifespan(p) || p.relationship)}</div>
             </div>
             <span class="fan-legend-dot" style="background:${getBranch(p.branch).color}"></span>
           </button>
         `).join("")}
+        ${ppl.length > 12 ? `<div class="place-more-count">+${ppl.length - 12} more</div>` : ""}
       </div>
       ${photoSrcs.length ? `
         <div class="rel-group-title">Archival Plates (${photoSrcs.length})</div>
         <div class="place-photo-strip">
-          ${photoSrcs.slice(0, 8).map((s) => `
+          ${photoSrcs.slice(0, 6).map((s) => `
             <button class="place-photo-thumb" data-open-source="${s.id}" title="${esc(s.title)}">
               <img src="${esc(s.image)}" alt="${esc(s.title)}" loading="lazy" />
               <span>${esc(s.title)}</span>
@@ -3598,6 +3600,7 @@ function renderPlaceDrawer() {
 
   el.classList.add("open");
   el.setAttribute("aria-hidden", "false");
+  updateJourneyDockVisibility();
   const pscroll = el.querySelector(".place-sheet-scroll");
   if (pscroll) pscroll.scrollTop = 0;
 
@@ -3605,15 +3608,10 @@ function renderPlaceDrawer() {
     state.selectedPlaceId = null;
     state.selectedCluster = null;
     renderPlaceDrawer();
+    requestAnimationFrame(() => refreshPlacesCamera(true));
   };
   document.getElementById("place-drawer-close").addEventListener("click", closeSheet);
   document.getElementById("place-sheet-handle").addEventListener("click", closeSheet);
-  document.getElementById("place-zoom-closer")?.addEventListener("click", () => {
-    state.globe?.flyTo(primary.lng, primary.lat, 13, 600);
-  });
-  document.getElementById("place-back-state")?.addEventListener("click", () => {
-    state.globe?.flyTo(primary.lng, primary.lat, 6.2, 600);
-  });
   el.querySelectorAll("[data-jump-person]").forEach((b) => b.addEventListener("click", () => openPerson(b.dataset.jumpPerson, "story")));
   el.querySelectorAll("[data-open-source]").forEach((b) => b.addEventListener("click", () => openLightbox(b.dataset.openSource)));
 }
@@ -5323,10 +5321,17 @@ function renderStoryReader() {
     try { localStorage.setItem(KEY, LEVELS[idx].id); } catch (e) {}
     const l = LEVELS[idx];
     showToast("Text size · " + l.label + " · " + l.pct);
+    // Places camera padding depends on dock/sheet height, which grows with Aa.
+    if (state.view === "places") {
+      requestAnimationFrame(() => refreshPlacesCamera(true));
+    }
   });
 
   // Re-measure when returning to the page or rotating, in case OS text size changed.
-  const remeasure = () => { measureBase(); };
+  const remeasure = () => {
+    measureBase();
+    if (state.view === "places") requestAnimationFrame(() => refreshPlacesCamera(false));
+  };
   window.addEventListener("pageshow", remeasure);
   window.addEventListener("resize", remeasure);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) remeasure(); });

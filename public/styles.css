@@ -6763,3 +6763,234 @@ body { font-size: 1rem; }
 /* v43: Stories one quiet control row at every width. */
 .chr-branch-row, .chr-era-row { display: none !important; }
 .chr-controls { border: 0 !important; box-shadow: none !important; background: transparent !important; }
+
+/* ===== v44: Single-pathway journey dock (Places) ===== */
+.journey-dock {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 11px;
+  border-radius: 16px;
+  background: rgba(255, 253, 249, 0.94);
+  border: 1px solid rgba(28, 23, 18, 0.10);
+  box-shadow: 0 10px 28px rgba(28, 23, 18, 0.12);
+  backdrop-filter: blur(16px) saturate(1.25);
+  -webkit-backdrop-filter: blur(16px) saturate(1.25);
+  pointer-events: auto;
+  max-width: 520px;
+  margin: 0 auto;
+}
+.journey-dock[hidden] { display: none !important; }
+.journey-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.journey-picker-label {
+  flex: 0 0 auto;
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8a857c;
+  font-weight: 600;
+}
+.journey-pathway-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 550;
+  color: #1c1c1a;
+  padding: 2px 18px 2px 0;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M2.5 4.5L6 8l3.5-3.5' fill='none' stroke='%238a857c' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right center;
+  cursor: pointer;
+}
+.journey-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.journey-year {
+  font-family: var(--serif);
+  font-size: 1.375rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: #1c1c1a;
+  line-height: 1.1;
+}
+.journey-place {
+  font-size: 0.8125rem;
+  color: #5c5852;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+.journey-place.is-traveling { color: #8a6a36; font-style: italic; }
+.journey-scrub-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.journey-track {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  height: 28px;
+}
+.journey-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid #c8bfb0;
+  background: #fff;
+  padding: 0;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+.journey-dot.is-passed { border-color: #8a6a36; background: #e8d3a8; }
+.journey-dot.is-active {
+  width: 13px;
+  height: 13px;
+  border-color: #1c1c1a;
+  background: #1c1c1a;
+  box-shadow: 0 0 0 3px rgba(28, 28, 26, 0.12);
+}
+.journey-seg {
+  flex: 1 1 auto;
+  height: 2px;
+  background: #e4ddd1;
+  min-width: 8px;
+}
+.journey-seg.is-passed { background: #b89458; }
+.journey-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.journey-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(28, 23, 18, 0.10);
+  background: #fff;
+  color: #1c1c1a;
+  font-size: 0.8125rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.journey-btn.journey-play {
+  background: #1c1c1a;
+  border-color: #1c1c1a;
+  color: #fffdf8;
+}
+.journey-btn.journey-play.is-playing {
+  background: #fff;
+  color: #1c1c1a;
+  border-color: rgba(28, 23, 18, 0.14);
+}
+
+/* Traveling blip — always above sheets via map marker stacking */
+.ml-traveler {
+  width: 22px;
+  height: 22px;
+  position: relative;
+  pointer-events: none;
+  z-index: 5;
+}
+.ml-traveler-core {
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: var(--traveler-c, #B3833A);
+  border: 2px solid #fffdf8;
+  box-shadow: 0 2px 10px rgba(28, 23, 18, 0.35);
+}
+.ml-traveler-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--traveler-c, #B3833A);
+  opacity: 0.55;
+  animation: travelerPulse 1.5s ease-out infinite;
+}
+@keyframes travelerPulse {
+  0% { transform: scale(0.7); opacity: 0.65; }
+  100% { transform: scale(1.55); opacity: 0; }
+}
+.ml-wp-tag { max-width: 7.5rem; }
+.ml-wp.is-active .ml-wp-tag {
+  padding: 2px 6px;
+}
+.ml-wp.is-active .ml-wp-tag em {
+  font-size: 0.625rem;
+}
+.ml-wp:not(.is-active) .ml-wp-tag { display: none; }
+/* Dock already shows year/place — keep map markers as quiet numbered dots on phones */
+@media (max-width: 760px) {
+  .ml-wp .ml-wp-tag { display: none !important; }
+}
+
+/* Places: compact bottom sheet that never owns the whole map */
+body.gallery-v41 .place-drawer,
+.places-stage .place-drawer {
+  left: 10px !important;
+  right: 10px !important;
+  width: auto !important;
+  max-width: none !important;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px)) !important;
+  max-height: min(42dvh, 360px) !important;
+  border-radius: 18px !important;
+  z-index: 45;
+}
+.places-stage .place-sheet-head { padding: 0 16px 8px; }
+.places-stage .place-drawer-title { font-size: 1.125rem !important; margin: 0 0 4px; }
+.places-stage .place-drawer-desc {
+  font-size: 0.8125rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+}
+.places-stage .place-sheet-scroll { padding: 4px 14px 14px; }
+.place-more-count { font-size: 0.75rem; color: #8a857c; padding: 6px 2px; }
+
+@media (max-width: 760px) {
+  .journey-dock {
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    padding: 9px 11px 10px;
+    gap: 6px;
+  }
+  .journey-year { font-size: 1.25rem; }
+  .journey-place { font-size: 0.7813rem; }
+  .journey-pathway-select { font-size: 0.8125rem; }
+  /* Hide legacy overlapping Places chrome if anything reintroduces it */
+  .pathways-bar, .pathways-legend, .globe-hud-row { display: none !important; }
+}
+html[data-text-size="lg"] .journey-year { font-size: 1.45rem; }
+html[data-text-size="xl"] .journey-year { font-size: 1.55rem; }
+html[data-text-size="lg"] .places-stage .place-drawer,
+html[data-text-size="xl"] .places-stage .place-drawer {
+  max-height: min(46dvh, 400px) !important;
+}

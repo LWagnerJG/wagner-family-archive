@@ -400,14 +400,32 @@ function greatCircle(a, b, n = 64) {
   return pts;
 }
 
-// Precompute smooth multi-leg coordinates AND per-leg proof segments for each pathway
-const PATHWAY_GEOMS = MIGRATION_PATHWAYS.map((pw) => {
+/** Earliest year in a waypoint year label ("1751–1840s", "1051 AD", "Present"). */
+export function parsePathwayYear(yearStr) {
+  const s = String(yearStr || "").trim();
+  if (!s) return 0;
+  if (/present/i.test(s)) return 2100;
+  const nums = [...s.matchAll(/(\d{3,4})/g)].map((m) => parseInt(m[1], 10));
+  if (!nums.length) return 0;
+  return Math.min(...nums);
+}
+
+/** Stable chronological stop order for journey playback (earliest → latest). */
+export function chronologicalWaypoints(waypoints) {
+  return (waypoints || [])
+    .map((wp, i) => ({ wp, i, y: parsePathwayYear(wp.year) }))
+    .sort((a, b) => a.y - b.y || a.i - b.i)
+    .map((row) => row.wp);
+}
+
+function buildPathwayGeom(pw) {
+  const waypoints = chronologicalWaypoints(pw.waypoints);
   const fullCoords = [];
   const segments = [];
-  for (let i = 0; i < pw.waypoints.length - 1; i++) {
-    const a = pw.waypoints[i];
-    const b = pw.waypoints[i + 1];
-    const seg = greatCircle([a.lng, a.lat], [b.lng, b.lat], 56);
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const a = waypoints[i];
+    const b = waypoints[i + 1];
+    const seg = greatCircle([a.lng, a.lat], [b.lng, b.lat], 64);
     segments.push({
       index: i + 1,
       from: a,
@@ -418,8 +436,34 @@ const PATHWAY_GEOMS = MIGRATION_PATHWAYS.map((pw) => {
     if (i > 0) seg.slice(1).forEach((pt) => fullCoords.push(pt));
     else seg.forEach((pt) => fullCoords.push(pt));
   }
-  return { ...pw, fullCoords, segments };
-});
+  const eraStart = waypoints.length ? parsePathwayYear(waypoints[0].year) : 0;
+  const eraEnd = waypoints.length ? parsePathwayYear(waypoints[waypoints.length - 1].year) : 0;
+  return {
+    ...pw,
+    waypoints,
+    fullCoords,
+    segments,
+    chronoEra: eraStart && eraEnd ? (eraStart === eraEnd ? String(eraStart) : eraStart + "–" + (eraEnd >= 2100 ? "Present" : eraEnd)) : pw.era,
+  };
+}
+
+// Precompute chronological routes (earliest stop first) for every curated pathway
+const PATHWAY_GEOMS = MIGRATION_PATHWAYS.map(buildPathwayGeom);
+
+export function getPathwayById(id) {
+  return PATHWAY_GEOMS.find((p) => p.id === id) || null;
+}
+
+export function listPathways() {
+  return PATHWAY_GEOMS.map((p) => ({
+    id: p.id,
+    label: p.label,
+    title: p.title,
+    era: p.chronoEra || p.era,
+    color: p.color,
+    stopCount: p.waypoints.length,
+  }));
+}
 
 export function createArchivalGlobe(host, opts) {
   host.innerHTML = "";
@@ -436,59 +480,217 @@ export function createArchivalGlobe(host, opts) {
   let destroyed = false;
   let mapLoaded = false;
   let pathwaysEnabled = Boolean(opts.initialPathwaysEnabled);
-  let activePathwayId = opts.initialPathwayId || "all";
-  let activeStopIndex = typeof opts.initialStopIndex === "number" ? opts.initialStopIndex : -1;
+  let activePathwayId = opts.initialPathwayId && opts.initialPathwayId !== "all"
+    ? opts.initialPathwayId
+    : (PATHWAY_GEOMS[0]?.id || "haas");
+  let activeStopIndex = typeof opts.initialStopIndex === "number" ? opts.initialStopIndex : 0;
   let pulseRaf = null;
+  let travelerMarker = null;
+  let journeyRaf = null;
+  let journeyPlaying = false;
+  let journeyLegStart = 0;
+  let journeyMode = "dwell"; // dwell | travel
+  let journeyPad = { top: 72, bottom: 150, left: 14, right: 14 };
+  const LEG_MS = 3000;
+  const DWELL_MS = 1100;
+
+  function readPadding() {
+    const pad = opts.getCameraPadding?.();
+    if (pad && typeof pad === "object") {
+      journeyPad = {
+        top: Math.max(0, Number(pad.top) || 0),
+        bottom: Math.max(0, Number(pad.bottom) || 0),
+        left: Math.max(0, Number(pad.left) || 0),
+        right: Math.max(0, Number(pad.right) || 0),
+      };
+    }
+    return journeyPad;
+  }
 
   function stopPulse() {
     if (pulseRaf) { cancelAnimationFrame(pulseRaf); pulseRaf = null; }
   }
 
-  function startPulse() {
-    stopPulse();
-    if (!mapLoaded || !map || !pathwaysEnabled || destroyed || document.hidden) return;
-    const t0 = performance.now();
-    let lastDraw = 0;
-    const tick = (now) => {
-      if (destroyed || !map || !pathwaysEnabled) { pulseRaf = null; return; }
-      if (now - lastDraw < 33) {
-        pulseRaf = requestAnimationFrame(tick);
-        return;
-      }
-      lastDraw = now;
-      const src = map.getSource("migration-pulses");
-      if (src) {
-        const active = activePathwayId === "all"
-          ? PATHWAY_GEOMS
-          : PATHWAY_GEOMS.filter((p) => p.id === activePathwayId);
-        const features = [];
-        active.forEach((pw, idx) => {
-          const pts = pw.fullCoords;
-          if (pts.length < 2) return;
-          const period = activePathwayId === "all" ? 9000 : 7200;
-          const phase = ((Math.max(0, now - t0) + idx * 1400) % period) / period;
-          const fIdx = phase * (pts.length - 1);
-          const i0 = Math.floor(fIdx);
-          const i1 = Math.min(pts.length - 1, i0 + 1);
-          const frac = fIdx - i0;
-          if (!pts[i0] || !pts[i1]) return;
-          const lon = pts[i0][0] + (pts[i1][0] - pts[i0][0]) * frac;
-          const lat = pts[i0][1] + (pts[i1][1] - pts[i0][1]) * frac;
-          features.push({
-            type: "Feature",
-            properties: { color: pw.color, id: pw.id },
-            geometry: { type: "Point", coordinates: [lon, lat] },
-          });
-        });
-        src.setData({ type: "FeatureCollection", features });
-      }
-      pulseRaf = requestAnimationFrame(tick);
-    };
-    pulseRaf = requestAnimationFrame(tick);
+  function stopJourneyLoop() {
+    if (journeyRaf) { cancelAnimationFrame(journeyRaf); journeyRaf = null; }
   }
 
-  const onVisibility = () => { if (document.hidden) stopPulse(); else startPulse(); };
+  function setPulsePoint(lon, lat, color) {
+    if (!mapLoaded || !map) return;
+    const src = map.getSource("migration-pulses");
+    if (!src) return;
+    src.setData({
+      type: "FeatureCollection",
+      features: [{
+        type: "Feature",
+        properties: { color: color || "#B3833A", id: activePathwayId },
+        geometry: { type: "Point", coordinates: [lon, lat] },
+      }],
+    });
+  }
+
+  function ensureTraveler(color) {
+    if (!map || !maplibreglRef) return;
+    if (travelerMarker) {
+      const el = travelerMarker.getElement();
+      if (el) el.style.setProperty("--traveler-c", color || "#B3833A");
+      return;
+    }
+    const el = document.createElement("div");
+    el.className = "ml-traveler";
+    el.style.setProperty("--traveler-c", color || "#B3833A");
+    el.innerHTML = '<span class="ml-traveler-ring"></span><span class="ml-traveler-core"></span>';
+    travelerMarker = new maplibreglRef.Marker({ element: el, anchor: "center", offset: [0, 0] })
+      .setLngLat([0, 0])
+      .addTo(map);
+  }
+
+  function moveTraveler(lon, lat, color) {
+    ensureTraveler(color);
+    if (travelerMarker) travelerMarker.setLngLat([lon, lat]);
+    setPulsePoint(lon, lat, color);
+  }
+
+  function clearTraveler() {
+    if (travelerMarker) {
+      try { travelerMarker.remove(); } catch (_) {}
+      travelerMarker = null;
+    }
+  }
+
+  function emitJourney(extra = {}) {
+    const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+    if (!pw) return;
+    const stop = pw.waypoints[Math.max(0, Math.min(pw.waypoints.length - 1, activeStopIndex))] || null;
+    opts.onJourneyUpdate?.({
+      pathway: pw,
+      stop,
+      stopIndex: activeStopIndex,
+      stopCount: pw.waypoints.length,
+      playing: journeyPlaying,
+      mode: journeyMode,
+      ...extra,
+    });
+  }
+
+  function cameraTo(lon, lat, zoom, dur = 700) {
+    if (!map) return;
+    const padding = readPadding();
+    const z = Math.max(MIN_GLOBE_ZOOM, Math.min(MAX_GLOBE_ZOOM, zoom));
+    if (dur <= 0) {
+      map.jumpTo({ center: [lon, lat], zoom: z, padding });
+      return;
+    }
+    map.flyTo({
+      center: [lon, lat],
+      zoom: z,
+      padding,
+      duration: dur,
+      essential: true,
+      speed: 1.12,
+      curve: 1.28,
+    });
+  }
+
+  function cameraFollow(lon, lat, zoom, dur = 0) {
+    if (!map) return;
+    const padding = readPadding();
+    const optsCam = { center: [lon, lat], padding, essential: true };
+    if (zoom != null) optsCam.zoom = Math.max(MIN_GLOBE_ZOOM, Math.min(MAX_GLOBE_ZOOM, zoom));
+    if (dur <= 0) map.jumpTo(optsCam);
+    else map.easeTo({ ...optsCam, duration: dur });
+  }
+
+  function startPulse() {
+    // Single-pathway journey uses the traveler blip instead of free-running pulses.
+    stopPulse();
+  }
+
+  const onVisibility = () => {
+    if (document.hidden) {
+      stopPulse();
+      if (journeyPlaying) pauseJourneyInternal(false);
+    }
+  };
   document.addEventListener("visibilitychange", onVisibility);
+
+  function pauseJourneyInternal(emit = true) {
+    journeyPlaying = false;
+    stopJourneyLoop();
+    if (emit) emitJourney();
+  }
+
+  function journeyTick(now) {
+    if (destroyed || !map || !journeyPlaying) { journeyRaf = null; return; }
+    const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+    if (!pw || !pw.waypoints.length) { pauseJourneyInternal(); return; }
+
+    if (journeyMode === "dwell") {
+      if (now - journeyLegStart >= DWELL_MS) {
+        if (activeStopIndex >= pw.waypoints.length - 1) {
+          pauseJourneyInternal();
+          emitJourney({ finished: true });
+          return;
+        }
+        journeyMode = "travel";
+        journeyLegStart = now;
+        const next = pw.waypoints[activeStopIndex + 1];
+        emitJourney({ travelingTo: next });
+      }
+      journeyRaf = requestAnimationFrame(journeyTick);
+      return;
+    }
+
+    // travel along current segment
+    const seg = pw.segments[activeStopIndex];
+    const from = pw.waypoints[activeStopIndex];
+    const to = pw.waypoints[activeStopIndex + 1];
+    if (!seg || !from || !to) {
+      pauseJourneyInternal();
+      return;
+    }
+    const t = Math.min(1, (now - journeyLegStart) / LEG_MS);
+    const pts = seg.coords;
+    const fIdx = t * (pts.length - 1);
+    const i0 = Math.floor(fIdx);
+    const i1 = Math.min(pts.length - 1, i0 + 1);
+    const frac = fIdx - i0;
+    const lon = pts[i0][0] + (pts[i1][0] - pts[i0][0]) * frac;
+    const lat = pts[i0][1] + (pts[i1][1] - pts[i0][1]) * frac;
+    const zoom = from.zoom + (to.zoom - from.zoom) * t;
+    moveTraveler(lon, lat, pw.color);
+    if ((now - journeyLegStart) % 48 < 20) cameraFollow(lon, lat, zoom, 0);
+
+    if (t >= 1) {
+      activeStopIndex += 1;
+      journeyMode = "dwell";
+      journeyLegStart = now;
+      const stop = pw.waypoints[activeStopIndex];
+      moveTraveler(stop.lng, stop.lat, pw.color);
+      cameraTo(stop.lng, stop.lat, stop.zoom || 6.4, 520);
+      syncPathwaysOnMap(false);
+      emitJourney({ arrived: true });
+    }
+    journeyRaf = requestAnimationFrame(journeyTick);
+  }
+
+  function playJourneyFromCurrent() {
+    const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+    if (!pw) return;
+    pathwaysEnabled = true;
+    journeyPlaying = true;
+    journeyMode = "dwell";
+    journeyLegStart = performance.now();
+    stopJourneyLoop();
+    const stop = pw.waypoints[activeStopIndex] || pw.waypoints[0];
+    if (stop) {
+      moveTraveler(stop.lng, stop.lat, pw.color);
+      cameraTo(stop.lng, stop.lat, stop.zoom || 6.4, 560);
+    }
+    syncPathwaysOnMap(false);
+    emitJourney();
+    journeyRaf = requestAnimationFrame(journeyTick);
+  }
 
   function clearWaypointMarkers() {
     waypointMarkers.forEach((m) => m.remove());
@@ -500,18 +702,16 @@ export function createArchivalGlobe(host, opts) {
     const thinFeatures = [];
     const famFeatures = [];
     const activeSegFeatures = [];
-
     for (const pw of PATHWAY_GEOMS) {
-      const isFocused = activePathwayId === "all" || pw.id === activePathwayId;
-      const isSingle = activePathwayId !== "all" && pw.id === activePathwayId;
+      if (pw.id !== activePathwayId) continue;
       for (const seg of pw.segments) {
         const feat = {
           type: "Feature",
           properties: {
             id: pw.id,
             color: seg.proof === "thinBridge" ? "#D97706" : seg.proof === "family" ? "#7C6F5B" : pw.color,
-            focused: isFocused,
-            single: isSingle,
+            focused: true,
+            single: true,
             proof: seg.proof,
           },
           geometry: { type: "LineString", coordinates: seg.coords },
@@ -519,10 +719,7 @@ export function createArchivalGlobe(host, opts) {
         if (seg.proof === "thinBridge") thinFeatures.push(feat);
         else if (seg.proof === "family") famFeatures.push(feat);
         else docFeatures.push(feat);
-
-        if (isSingle && activeStopIndex > 0 && seg.index === activeStopIndex) {
-          activeSegFeatures.push(feat);
-        }
+        if (activeStopIndex > 0 && seg.index === activeStopIndex) activeSegFeatures.push(feat);
       }
     }
     return { docFeatures, thinFeatures, famFeatures, activeSegFeatures };
@@ -547,14 +744,14 @@ export function createArchivalGlobe(host, opts) {
 
     if (!pathwaysEnabled) {
       stopPulse();
+      clearTraveler();
       markers.forEach((m) => m.getElement().classList.remove("is-dimmed"));
       layoutLabels();
       return;
     }
 
-    const activePaths = activePathwayId === "all"
-      ? PATHWAY_GEOMS
-      : PATHWAY_GEOMS.filter((p) => p.id === activePathwayId);
+    const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId) || PATHWAY_GEOMS[0];
+    if (!pw) return;
 
     const { docFeatures, thinFeatures, famFeatures, activeSegFeatures } = buildArcFeatures();
     map.getSource("migration-arcs-documented")?.setData({ type: "FeatureCollection", features: docFeatures });
@@ -565,120 +762,146 @@ export function createArchivalGlobe(host, opts) {
     markers.forEach((m) => m.getElement().classList.toggle("is-dimmed", true));
     layoutLabels();
 
-    if (activePathwayId !== "all" && activePaths[0]) {
-      const pw = activePaths[0];
-      pw.waypoints.forEach((wp, idx) => {
-        const el = document.createElement("button");
-        el.type = "button";
-        const isActive = idx === activeStopIndex;
-        const isThin = wp.proof === "thinBridge";
-        const isFam = wp.proof === "family";
-        el.className = "ml-wp"
-          + (idx === 0 ? " is-origin" : idx === pw.waypoints.length - 1 ? " is-dest" : "")
-          + (isActive ? " is-active" : "")
-          + (isThin ? " is-thin-bridge" : isFam ? " is-family-link" : "");
-        el.style.setProperty("--wp-c", isThin ? "#D97706" : pw.color);
-        el.setAttribute("aria-label", wp.name + " (" + wp.year + ")");
-        el.innerHTML = '<span class="ml-wp-num">' + (idx + 1) + '</span>'
-          + '<span class="ml-wp-tag"><strong>' + escapeHtml(wp.name) + '</strong><em>' + escapeHtml(wp.year) + '</em></span>';
-        el.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          api.focusStop(pw.id, idx);
-        });
-        const marker = new maplibreglRef.Marker({ element: el, anchor: "center" }).setLngLat([wp.lng, wp.lat]).addTo(map);
-        waypointMarkers.push(marker);
+    pw.waypoints.forEach((wp, idx) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      const isActive = idx === activeStopIndex;
+      const isThin = wp.proof === "thinBridge";
+      const isFam = wp.proof === "family";
+      el.className = "ml-wp"
+        + (idx === 0 ? " is-origin" : idx === pw.waypoints.length - 1 ? " is-dest" : "")
+        + (isActive ? " is-active" : "")
+        + (isThin ? " is-thin-bridge" : isFam ? " is-family-link" : "");
+      el.style.setProperty("--wp-c", isThin ? "#D97706" : pw.color);
+      el.setAttribute("aria-label", wp.name + " (" + wp.year + ")");
+      // Compact markers: number only; active stop gets a short year chip so the dock can stay small
+      el.innerHTML = '<span class="ml-wp-num">' + (idx + 1) + '</span>'
+        + (isActive ? '<span class="ml-wp-tag"><em>' + escapeHtml(wp.year) + '</em></span>' : "");
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        api.focusStop(pw.id, idx);
       });
-    } else {
-      PATHWAY_GEOMS.forEach((pw) => {
-        const orig = pw.waypoints[0];
-        const el = document.createElement("button");
-        el.type = "button";
-        el.className = "ml-wp ml-wp-mini";
-        el.style.setProperty("--wp-c", pw.color);
-        el.setAttribute("aria-label", pw.title);
-        el.innerHTML = '<span class="ml-wp-dot"></span>';
-        el.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          opts.onSelectPathway?.(pw.id);
-        });
-        const marker = new maplibreglRef.Marker({ element: el, anchor: "center" }).setLngLat([orig.lng, orig.lat]).addTo(map);
-        waypointMarkers.push(marker);
-      });
-    }
+      const marker = new maplibreglRef.Marker({ element: el, anchor: "center" }).setLngLat([wp.lng, wp.lat]).addTo(map);
+      waypointMarkers.push(marker);
+    });
 
-    startPulse();
+    const cur = pw.waypoints[Math.max(0, activeStopIndex)] || pw.waypoints[0];
+    if (cur) moveTraveler(cur.lng, cur.lat, pw.color);
 
-    if (flyToFocus) {
-      if (activePathwayId === "all") {
-        api.flyTo(-38, 43, 1.85, 760);
-      } else if (activePaths[0]) {
-        if (activeStopIndex >= 0 && activePaths[0].waypoints[activeStopIndex]) {
-          const wp = activePaths[0].waypoints[activeStopIndex];
-          api.flyTo(wp.lng, wp.lat, wp.zoom || 6.4, 760);
-        } else if (activePaths[0].view) {
-          const v = activePaths[0].view;
-          api.flyTo(v.lon, v.lat, v.zoom, 760);
-        }
-      }
+    if (flyToFocus && cur) {
+      cameraTo(cur.lng, cur.lat, cur.zoom || 6.4, 720);
     }
   }
 
   const api = {
     flyTo(lon, lat, zoom, dur = 680) {
-      if (!map) return;
-      map.flyTo({
-        center: [lon, lat],
-        zoom: Math.max(MIN_GLOBE_ZOOM, Math.min(MAX_GLOBE_ZOOM, zoom)),
-        speed: 1.2,
-        curve: 1.42,
-        duration: dur,
-        essential: true,
-      });
+      cameraTo(lon, lat, zoom, dur);
     },
     flyPreset(key) {
       const p = GLOBE_PRESETS[key] || GLOBE_PRESETS.atlantic;
-      api.flyTo(p.lon, p.lat, p.zoom, 720);
+      cameraTo(p.lon, p.lat, p.zoom, 720);
     },
-    setPathways(enabled, pathwayId = "all", flyToFocus = true, stopIdx = -1) {
+    setPathways(enabled, pathwayId, flyToFocus = true, stopIdx = 0) {
+      pauseJourneyInternal(false);
       pathwaysEnabled = Boolean(enabled);
-      activePathwayId = pathwayId || "all";
-      activeStopIndex = typeof stopIdx === "number" ? stopIdx : -1;
+      const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId) || PATHWAY_GEOMS[0];
+      activePathwayId = pw ? pw.id : activePathwayId;
+      activeStopIndex = typeof stopIdx === "number" && stopIdx >= 0
+        ? Math.min(stopIdx, Math.max(0, (pw?.waypoints.length || 1) - 1))
+        : 0;
       syncPathwaysOnMap(flyToFocus);
+      emitJourney();
+    },
+    /** Select one pathway and always start at its earliest chronological stop. */
+    selectPathway(pathwayId, { play = false } = {}) {
+      pauseJourneyInternal(false);
+      const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId) || PATHWAY_GEOMS[0];
+      if (!pw) return;
+      pathwaysEnabled = true;
+      activePathwayId = pw.id;
+      activeStopIndex = 0;
+      journeyMode = "dwell";
+      syncPathwaysOnMap(true);
+      emitJourney({ selected: true });
+      if (play) playJourneyFromCurrent();
     },
     focusStop(pathwayId, stopIdx) {
+      pauseJourneyInternal(false);
       const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId);
       if (!pw) return;
       const clamped = Math.max(0, Math.min(pw.waypoints.length - 1, stopIdx));
       pathwaysEnabled = true;
       activePathwayId = pw.id;
       activeStopIndex = clamped;
+      journeyMode = "dwell";
       syncPathwaysOnMap(false);
       const wp = pw.waypoints[clamped];
       if (wp) {
-        api.flyTo(wp.lng, wp.lat, wp.zoom || 6.4, 740);
+        moveTraveler(wp.lng, wp.lat, pw.color);
+        cameraTo(wp.lng, wp.lat, wp.zoom || 6.4, 640);
         opts.onSelectWaypoint?.(pw, wp, clamped);
+        emitJourney({ scrubbed: true });
+      }
+    },
+    playJourney() {
+      const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+      if (!pw) return;
+      if (activeStopIndex >= pw.waypoints.length - 1 && journeyMode === "dwell") {
+        activeStopIndex = 0;
+      }
+      playJourneyFromCurrent();
+    },
+    pauseJourney() {
+      pauseJourneyInternal(true);
+    },
+    replayJourney() {
+      pauseJourneyInternal(false);
+      activeStopIndex = 0;
+      journeyMode = "dwell";
+      syncPathwaysOnMap(true);
+      playJourneyFromCurrent();
+    },
+    isJourneyPlaying() { return journeyPlaying; },
+    getActivePathwayId() { return activePathwayId; },
+    getActiveStopIndex() { return activeStopIndex; },
+    refreshPadding(recenter = true) {
+      readPadding();
+      if (!recenter || !map) return;
+      const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+      const wp = pw?.waypoints?.[Math.max(0, activeStopIndex)];
+      if (wp) cameraTo(wp.lng, wp.lat, map.getZoom(), 420);
+      else if (stateSelectedCenter()) {
+        const c = stateSelectedCenter();
+        cameraTo(c.lng, c.lat, map.getZoom(), 420);
       }
     },
     fitPathway(pathwayId) {
+      pauseJourneyInternal(false);
       const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId);
-      if (!pw) {
-        api.flyTo(-38, 43, 1.85, 760);
+      if (!pw || !pw.waypoints.length) {
+        cameraTo(-38, 43, 1.85, 760);
         return;
       }
-      activeStopIndex = -1;
+      activePathwayId = pw.id;
+      activeStopIndex = 0;
       syncPathwaysOnMap(false);
-      if (pw.view) api.flyTo(pw.view.lon, pw.view.lat, pw.view.zoom, 760);
+      const first = pw.waypoints[0];
+      cameraTo(first.lng, first.lat, first.zoom || 5.5, 760);
+      emitJourney();
     },
     zoomBy(factor) {
       if (!map) return;
       const z = Math.max(MIN_GLOBE_ZOOM, Math.min(MAX_GLOBE_ZOOM, map.getZoom() + Math.log2(factor)));
-      map.easeTo({ zoom: z, duration: 260 });
+      map.easeTo({ zoom: z, duration: 260, padding: readPadding() });
     },
     getZoom() { return map ? map.getZoom() : initial.zoom; },
     destroy() {
       destroyed = true;
+      pauseJourneyInternal(false);
       document.removeEventListener("visibilitychange", onVisibility);
       stopPulse();
+      stopJourneyLoop();
+      clearTraveler();
       if (ro) ro.disconnect();
       clearWaypointMarkers();
       markers.forEach((m) => m.remove());
@@ -687,6 +910,14 @@ export function createArchivalGlobe(host, opts) {
       host.innerHTML = "";
     },
   };
+
+  function stateSelectedCenter() {
+    const selId = opts.getSelectedPlaceId?.();
+    if (!selId) return null;
+    const places = opts.getVisiblePlaces?.() || [];
+    const pl = places.find((p) => p.id === selId);
+    return pl ? { lng: pl.lng, lat: pl.lat } : null;
+  }
 
   loadMapLibre().then((maplibregl) => {
     if (destroyed) return;
@@ -922,14 +1153,18 @@ export function createArchivalGlobe(host, opts) {
   }
 
   function selectPlace(pl, count) {
+    pauseJourneyInternal(false);
     markers.forEach((m) => m.getElement().classList.toggle("is-selected", m._pl.id === pl.id));
     opts.onSelectCluster({ items: [{ pl, count }], label: pl.name });
-    if (map) {
-      const z = map.getZoom();
-      const target = z < 4.5 ? 6.8 : Math.max(z, 8.6);
-      if (z < target - 0.05) map.flyTo({ center: [pl.lng, pl.lat], zoom: target, speed: 1.15, curve: 1.4, essential: true });
-      else map.easeTo({ center: [pl.lng, pl.lat], duration: 360 });
-    }
+    // Defer camera until the place sheet has painted so padding includes its real height.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        readPadding();
+        const z = map ? map.getZoom() : 6;
+        const target = z < 4.5 ? 6.8 : Math.max(z, 8.2);
+        cameraTo(pl.lng, pl.lat, target, 560);
+      });
+    });
   }
 
   function nearestPin(pt, pad) {

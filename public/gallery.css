@@ -308,14 +308,15 @@ body.gallery-v41.gallery-on-tree #context-controls { display: none !important; }
 }
 
 @media (max-width: 760px) {
+  /* Tighter two-row header: brand + Aa, then nav — less vertical waste */
   body.gallery-v41 .topbar,
-  body.gallery-v41 .topbar-inner { height: 86px; }
+  body.gallery-v41 .topbar-inner { height: 70px; }
   body.gallery-v41 .topbar-inner {
     display: grid;
     grid-template-columns: 1fr auto;
-    grid-template-rows: 40px 40px;
+    grid-template-rows: 32px 34px;
     align-items: center;
-    padding: 2px 14px 0;
+    padding: 2px 12px 0;
   }
   body.gallery-v41 .topbar-left { grid-column: 1; grid-row: 1; }
   body.gallery-v41 .topbar-right { grid-column: 2; grid-row: 1; }
@@ -327,10 +328,20 @@ body.gallery-v41.gallery-on-tree #context-controls { display: none !important; }
     width: 100%;
     gap: 0;
   }
-  body.gallery-v41 #gallery-nav button { font-size: 14px; }
-  body.gallery-v41 .topbar-wordmark { font-size: 15px; max-width: none; }
-  #ascent-view { inset: 86px 0 0 0; }
-  body.gallery-v41 .chrome-tc { top: 96px; }
+  body.gallery-v41 #gallery-nav button { font-size: 13.5px; padding: 4px 0 6px; }
+  body.gallery-v41 .topbar-wordmark { font-size: 14px; max-width: none; }
+  body.gallery-v41 .topbar-textsize-btn { width: 32px; height: 32px; }
+  #ascent-view { inset: 70px 0 0 0; }
+  body.gallery-v41 .chrome-tc { top: 78px; }
+  body.gallery-v41 .places-stage {
+    /* Map fills the stage; journey dock overlays the bottom of the globe */
+  }
+}
+
+/* Places: no floating chrome-tc under gallery (journey dock owns controls) */
+body.gallery-v41 .stage:has(.places-stage) ~ .chrome-tc,
+body.gallery-v41:has(.places-stage) .chrome-tc {
+  display: none !important;
 }
 
 /* Stories: quieter editorial filters */
