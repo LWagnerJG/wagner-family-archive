@@ -1,5 +1,5 @@
 // Wagner Family Archive — Interactive Archival Web App (v14)
-import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=56";
+import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=60";
 import { ILLUSTRATED_STORIES } from "./stories.js?v=46";
 
 const state = {
@@ -641,7 +641,7 @@ function normalizeAdditionalImage(item) {
   return null;
 }
 
-/** Explicit curated face photos only — verified by eye. Never invent faces. */
+/** Explicit curated face photos only — verified by eye. portraitKind in data is unreliable. */
 const CURATED_FACE_BY_PERSON = {
   "p-jennifer-haas": "/artifacts/parents/jennifer-wagner-inspirivity-2018.jpg",
   // bifma crops cleaner on the face than the wide DCFP office shot
@@ -657,6 +657,13 @@ const CURATED_FACE_BY_PERSON = {
   "p-lois-hale": "/assets/brynna-paternal/lois-bernice-pollard-hale-portrait.jpg",
   "p-darla-ann-pavey-higginbotham": "/assets/brynna-maternal/fg-188196036-darla-ann-higginbotham.jpg",
   "p-frances-wagner-bauer": "/assets/steve-mom/frances-m-bauer-wagner.jpg",
+  // Tagged gravestone in data — these are real people photos (looked at).
+  "p-mary-ann-thompson-lewis": "/assets/brynna-maternal/fg-25284576-mary-ann-thompson-lewis.jpg",
+  "p-john-calvin-lewis": "/assets/brynna-maternal/fg-25284649-john-calvin-lewis.jpg",
+  "p-amy-adelia-lewis-higginbotham": "/assets/brynna-maternal/fg-25289534-amy-adelia-lewis.jpg",
+  "p-john-william-higginbotham": "/assets/brynna-maternal/fg-25290087-john-william-higginbotham.jpg",
+  "p-william-otto-higginbotham": "/assets/brynna-maternal/fg-25331513-william-otto-higginbotham.jpg",
+  "p-hobart-junior-sanders": "/assets/brynna-maternal/fg-84757771-hobart-junior-sanders.jpg",
 };
 
 const CURATED_FACE_URLS = new Set(Object.values(CURATED_FACE_BY_PERSON));
@@ -683,15 +690,159 @@ function personFaceImage(p) {
   return CURATED_FACE_BY_PERSON[p.id] || null;
 }
 
+function avatarCropClass(personId, img) {
+  if (!img) return "";
+  if (personId === "p-mike-wagner") return " avatar-crop-mike";
+  if (personId === "p-amy-adelia-lewis-higginbotham") return " avatar-crop-amy";
+  if (personId === "p-john-william-higginbotham") return " avatar-crop-jwh";
+  if (personId === "p-mary-ann-thompson-lewis") return " avatar-crop-mat";
+  return "";
+}
+
 function personAvatarHtml(p, sizeClass = "", { faceOnly = true } = {}) {
   const b = getBranch(p.branch);
   const img = faceOnly ? personFaceImage(p) : (personFaceImage(p) || p.portrait || p.photo || "");
-  const cropClass = p.id === "p-mike-wagner" && img ? " avatar-crop-mike" : "";
+  const cropClass = avatarCropClass(p.id, img);
   const cls = "person-avatar" + (sizeClass ? " " + sizeClass : "") + cropClass + (img ? " has-photo" : "");
   if (img) {
     return `<div class="${cls}" data-init="${esc(initials(p.name))}" data-bg="${b.softColor}" data-ink="${b.inkColor}"><img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" decoding="async" onerror="var w=this.parentElement;if(w){w.classList.remove('has-photo');w.style.background=w.dataset.bg;w.style.color=w.dataset.ink;w.textContent=w.dataset.init;}" /></div>`;
   }
   return `<div class="${cls}" style="background:${b.softColor};color:${b.inkColor};">${esc(initials(p.name))}</div>`;
+}
+
+function placeLabelOf(idOrObj) {
+  if (!idOrObj) return "";
+  if (typeof idOrObj === "string" && !idOrObj.startsWith("pl-")) return idOrObj;
+  const pl = typeof idOrObj === "string" ? byId.places.get(idOrObj) : idOrObj;
+  return pl ? (pl.shortName || pl.name || "") : "";
+}
+
+function storyYearOf(st) {
+  if (!st) return null;
+  if (Number.isFinite(st.year)) return st.year;
+  const m = String(st.dateLabel || "").match(/(\d{3,4})/);
+  return m ? Number(m[1]) : null;
+}
+
+function personLifeWindow(p) {
+  const now = new Date().getFullYear();
+  if (p.living) {
+    // Living birth years are often omitted for privacy — use a conservative floor for filtering only.
+    return { start: p.birthYear || 1975, end: now + 1 };
+  }
+  const start = p.birthYear || 0;
+  let end = p.deathYear || now;
+  if (!p.deathYear && p.deathDate) {
+    const m = String(p.deathDate).match(/(\d{4})/);
+    if (m) end = Number(m[1]);
+  }
+  return { start, end };
+}
+
+function personNameMentions(p, text) {
+  const hay = String(text || "");
+  if (!hay) return false;
+  const given = String(p.givenName || "").split(/\s+/)[0] || String(p.name || "").split(/\s+/)[0] || "";
+  const nick = String(p.nickname || "").trim();
+  const sur = String(p.surname || "").trim();
+  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (given && given.length > 2 && new RegExp("\\b" + escRe(given) + "\\b", "i").test(hay)) return true;
+  if (nick && nick.length > 1 && hay.toLowerCase().includes(nick.toLowerCase())) return true;
+  // "Nana's Roots" style possessives
+  if (nick && new RegExp("\\b" + escRe(nick) + "'s\\b", "i").test(hay)) return true;
+  if (given && given.length > 2 && sur && new RegExp("\\b" + escRe(given) + "\\b[\\s\\S]{0,24}\\b" + escRe(sur) + "\\b", "i").test(hay)) return true;
+  return false;
+}
+
+/** True when this person is only tagged as the living/descendant pack anchor. */
+function isDescendantStoryAnchorOnly(st, personId) {
+  const pe = st.people || [];
+  if (!pe.includes(personId)) return true;
+  if (pe.length <= 1) return false;
+  const p = byId.people.get(personId);
+  if (!p) return true;
+  const hay = [st.title, st.summary, st.subtitle, st.uniqueHook].filter(Boolean).join(" ");
+  const named = personNameMentions(p, hay);
+  // First-of-many with no name in the copy = lineage packaging, not a personal story.
+  if (pe[0] === personId && !named) return true;
+  const origin = String(st.origin || "");
+  if (pe[0] === personId && /brynna-|deep|ancestors|thin-bridge|medieval/i.test(origin) && !named) return true;
+  return false;
+}
+
+/** Stories actually about this person (subject/participant in lifetime). Max a few. */
+function storiesAboutPerson(p, limit = 3) {
+  if (!p) return [];
+  const life = personLifeWindow(p);
+  const scored = [];
+  for (const st of state.data.stories || []) {
+    if (!(st.people || []).includes(p.id)) continue;
+    if (isDescendantStoryAnchorOnly(st, p.id)) continue;
+    const y = storyYearOf(st);
+    if (y != null && (y < life.start - 1 || y > life.end + 1)) continue;
+    const hay = [st.title, st.summary, st.subtitle].filter(Boolean).join(" ");
+    const named = personNameMentions(p, hay);
+    const first = (st.people || [])[0] === p.id;
+    let score = 0;
+    if (named && first) score += 40;
+    else if (named) score += 28;
+    else if (first) score += 10;
+    else score += 6;
+    if (y != null) score += Math.min(12, Math.max(0, (y - life.start) / 8));
+    scored.push({ st, score, y: y || 0 });
+  }
+  scored.sort((a, b) => b.score - a.score || b.y - a.y);
+  return scored.slice(0, limit).map((x) => x.st);
+}
+
+function personFactsHtml(p) {
+  const rows = [];
+  const push = (label, value) => {
+    if (!value) return;
+    rows.push('<div class="life-fact"><span class="life-fact-label">' + esc(label) + '</span><span class="life-fact-value">' + value + "</span></div>");
+  };
+  if (p.living) {
+    const locs = (p.places || []).map((id) => placeLabelOf(id)).filter(Boolean);
+    // Living: never birth dates/ages. Header already says Living — only add a place row here.
+    if (locs.length) push("Lives", esc(locs.join(" · ")));
+  } else {
+    const bornPlace = placeLabelOf(p.birthPlace) || p.birthPlaceName || "";
+    const diedPlace = placeLabelOf(p.deathPlace) || p.deathPlaceName || "";
+    const born = [p.birthDate || (p.birthYear ? String(p.birthYear) : ""), bornPlace].filter(Boolean).join(" · ");
+    const died = [p.deathDate || (p.deathYear ? String(p.deathYear) : ""), diedPlace].filter(Boolean).join(" · ");
+    push("Born", esc(born));
+    push("Died", esc(died));
+    if (p.burialPlace) push("Burial", esc(p.burialPlace));
+    const used = new Set([p.birthPlace, p.deathPlace].filter(Boolean));
+    const lived = (p.places || [])
+      .filter((id) => !used.has(id))
+      .map((id) => placeLabelOf(id))
+      .filter(Boolean);
+    if (lived.length) push("Lived", esc(lived.join(" · ")));
+  }
+  if (!rows.length) return "";
+  return '<section class="life-facts" aria-label="Vital facts">' + rows.join("") + "</section>";
+}
+
+function personBioHtml(p) {
+  const summary = String(p.summary || "").trim();
+  if (!summary) return "";
+  const short = summary.length > 220;
+  const preview = short ? summary.slice(0, 196).replace(/\s+\S*$/, "") + "…" : summary;
+  return '<section class="dossier-bio-block">'
+    + '<p class="dossier-bio is-collapsed" data-bio-full="' + esc(summary) + '" data-bio-short="' + esc(preview) + '">' + esc(preview) + "</p>"
+    + (short ? '<button type="button" class="bio-more" data-bio-toggle="1">Read more</button>' : "")
+    + "</section>";
+}
+
+function imageBasename(url) {
+  return String(url || "").split("?")[0].split("/").pop() || "";
+}
+function sameArchiveImage(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const ba = imageBasename(a), bb = imageBasename(b);
+  return !!(ba && bb && ba === bb);
 }
 
 function personExtraPhotosHtml(p, excludeUrl = "") {
@@ -700,30 +851,39 @@ function personExtraPhotosHtml(p, excludeUrl = "") {
   const face = personFaceImage(p);
   const primary = face || p.portrait || p.photo || "";
   const seen = new Set();
-  if (excludeUrl) seen.add(excludeUrl);
-  if (primary && primary !== excludeUrl) {
-    // Include the person's portrait/photo in the strip only when it isn't already the hero.
-  }
+  const seenBase = new Set();
+  const markSeen = (url) => {
+    if (!url) return;
+    seen.add(url);
+    const base = imageBasename(url);
+    if (base) seenBase.add(base);
+  };
+  if (excludeUrl) markSeen(excludeUrl);
+  if (face) markSeen(face);
   const ordered = [];
   const pushUnique = (imgObj, preferFront = false) => {
-    if (!imgObj?.image || seen.has(imgObj.image) || imgObj.image === excludeUrl) return;
-    seen.add(imgObj.image);
+    if (!imgObj?.image) return;
+    if (seen.has(imgObj.image) || sameArchiveImage(imgObj.image, excludeUrl) || sameArchiveImage(imgObj.image, face)) return;
+    const base = imageBasename(imgObj.image);
+    if (base && seenBase.has(base)) return;
+    markSeen(imgObj.image);
     if (preferFront) ordered.unshift(imgObj);
     else ordered.push(imgObj);
   };
-  // Faces first, then archival (stones, records).
-  if (primary && primary !== excludeUrl) {
-    pushUnique({ image: primary, caption: "", kind: face ? "photo" : "" }, true);
-  }
+  // Archival plates only here — face/hero already shown above. Never pull another person's curated face.
   items.forEach((item) => {
-    if (!isGraveOrMarkerImage(item.image, item.kind) && CURATED_FACE_URLS.has(item.image)) pushUnique(item, true);
+    if (CURATED_FACE_URLS.has(item.image) && !sameArchiveImage(item.image, face)) return;
+    pushUnique(item, !isGraveOrMarkerImage(item.image, item.kind));
   });
-  items.forEach((item) => pushUnique(item, false));
-  // Also surface a couple of own linked source images as archival plates.
-  (p.sources || []).map((id) => byId.sources.get(id)).filter((s) => s && s.image).slice(0, 4).forEach((s) => {
+  // Own linked source images as archival plates — skip other people's face photos / hero dupes.
+  (p.sources || []).map((id) => byId.sources.get(id)).filter((s) => s && s.image).forEach((s) => {
+    if (CURATED_FACE_URLS.has(s.image) && !sameArchiveImage(s.image, face)) return;
+    const about = s.people || [];
+    if (about.length && !about.includes(p.id)) return;
+    if (about.length > 1 && about[0] !== p.id) return;
     pushUnique({ image: s.image, caption: s.title || "", kind: s.type || "" }, false);
   });
-  const final = ordered.slice(0, 10);
+  const final = ordered.slice(0, 8);
   if (!final.length) return "";
   return '<section class="dossier-photos-wrap"><div class="dossier-section-eyebrow">Photos</div>'
     + '<div class="person-extra-photos">'
@@ -739,7 +899,7 @@ function personExtraPhotosHtml(p, excludeUrl = "") {
 }
 
 async function init() {
-  const res = await fetch("/data/archive.json?v=56");
+  const res = await fetch("/data/archive.json?v=60");
   state.data = await res.json();
 
   state.data.branches.forEach((b) => byId.branches.set(b.id, b));
@@ -3984,35 +4144,33 @@ function renderPersonDrawer() {
 
   let tabContent = "";
   if (state.personTab === "story") {
-    const linkedPlaces = (p.places || []).map((id) => byId.places.get(id)).filter(Boolean);
-    const linkedStories = (state.data.stories || []).filter((st) => (st.people || []).includes(p.id));
     const srcCount = (p.sources || []).length;
     const photosHtml = personExtraPhotosHtml(p, heroImg);
-    const storiesHtml = linkedStories.length ? '<section class="dossier-stories-wrap"><div class="dossier-section-eyebrow">Stories</div>'
-      + linkedStories.map((st) => {
-        const sb = getBranch(st.branch);
-        return '<article class="dossier-story-card is-clickable" data-open-story="' + esc(st.id) + '">'
-          + '<div class="dossier-story-head"><span class="fan-legend-dot" style="background:' + sb.color + '"></span><h4 class="dossier-story-title">' + esc(st.title) + '</h4></div>'
-          + '<p class="dossier-story-body">' + esc((st.summary || "").slice(0, 180)) + ((st.summary || "").length > 180 ? "…" : "") + '</p>'
-          + '<span class="dossier-story-cta">Read →</span></article>';
-      }).join("") + '</section>' : "";
-    const popDualHtml = p.id === "p-steve-wagner" ? '<section class="pop-dual-card"><p class="pop-dual-copy">Steve “Pop” Wagner bridges January &amp; Salladay and Wagner &amp; Boyer — both on the 360° wheel.</p><button class="pill pill-sm pop-focus-btn" data-focus-poplines="1" type="button">Focus Both Lines</button></section>' : "";
-    // Header already shows relationship · dates · primary place — don't repeat them in the body.
-    const extraPlaces = linkedPlaces.filter((pl) => !firstPlace || pl.id !== firstPlace.id).slice(0, 3);
-    const extraPlacesHtml = extraPlaces.length
-      ? '<div class="dossier-extra-places">Also: ' + esc(extraPlaces.map((pl) => pl.shortName || pl.name).join(" · ")) + '</div>'
+    const aboutStories = storiesAboutPerson(p, 3);
+    const storiesHtml = aboutStories.length
+      ? '<section class="dossier-stories-wrap"><div class="dossier-section-eyebrow">Stories</div>'
+        + aboutStories.map((st) => {
+          const y = storyYearOf(st);
+          return '<button type="button" class="dossier-story-row" data-open-story="' + esc(st.id) + '">'
+            + '<span class="dossier-story-row-year">' + esc(y != null ? String(y) : "—") + "</span>"
+            + '<span class="dossier-story-row-title">' + esc(st.title) + "</span>"
+            + '<span class="dossier-story-row-go" aria-hidden="true">→</span></button>';
+        }).join("")
+        + "</section>"
+      : "";
+    const popDualHtml = p.id === "p-steve-wagner"
+      ? '<section class="pop-dual-card"><p class="pop-dual-copy">Steve “Pop” Wagner bridges January &amp; Salladay and Wagner &amp; Boyer — both on the 360° wheel.</p><button class="pill pill-sm pop-focus-btn" data-focus-poplines="1" type="button">Focus Both Lines</button></section>'
       : "";
     tabContent = `
       ${popDualHtml}
-      <div class="dossier-bio">${esc(p.summary)}</div>
-      ${extraPlacesHtml}
+      ${personFactsHtml(p)}
+      ${personBioHtml(p)}
       ${photosHtml}
       ${storiesHtml}
       <div class="dossier-more-row">
         ${srcCount ? `<button class="text-link" data-ptab="sources">${srcCount} source${srcCount === 1 ? "" : "s"}</button>` : ""}
         ${(p.notes || "").trim() ? '<button class="text-link" data-ptab="notes">Notes</button>' : ""}
-        ${statusBadgeHtml(p.status)}
-        ${p.living ? '<span class="badge badge-living"><span class="badge-dot"></span>Living · Private</span>' : ""}
+        ${!p.living ? statusBadgeHtml(p.status) : ""}
       </div>
       ${videoBlockHtml(p.video)}
     `;
@@ -4051,12 +4209,12 @@ function renderPersonDrawer() {
       : `<p style="color:var(--ink-3);margin-top:0;">No additional research notes recorded.</p>`;
   }
 
-  const relStrip = nearRels.length ? '<div class="person-rel-strip" aria-label="Move to relatives">'
+  const relStrip = nearRels.length ? '<section class="person-rel-block" aria-label="Close relatives"><div class="dossier-section-eyebrow">Family</div><div class="person-rel-strip">'
     + nearRels.map(({ r, role }) => '<button type="button" class="person-rel-chip" data-jump-person="' + r.id + '">'
       + personAvatarHtml(r, "avatar-xs")
       + '<span class="prc-text"><span class="prc-role">' + esc(role) + '</span><span class="prc-name">' + esc(shortNameOf(r)) + '</span></span></button>').join("")
     + (children.length > 5 ? '<button type="button" class="person-rel-chip is-more" data-ptab="family">+' + (children.length - 5) + ' more</button>' : "")
-    + '</div>' : "";
+    + '</div></section>' : "";
 
   const moreMenu = '<details class="person-more"><summary>More</summary><div class="person-more-menu">'
     + (firstPlace ? '<button type="button" id="show-on-globe-btn">Show on Globe</button>' : "")
@@ -4066,6 +4224,32 @@ function renderPersonDrawer() {
     + ((p.sources || []).length ? '<button type="button" data-ptab="sources">Sources</button>' : "")
     + ((p.notes || "").trim() ? '<button type="button" data-ptab="notes">Notes</button>' : "")
     + '</div></details>';
+
+  // Header stays light: no duplicated dates/places (those live in the facts block).
+  // Living: relationship · Living · location. Deceased: relationship only.
+  const headerLoc = p.living && firstPlace ? (firstPlace.shortName || firstPlace.name) : "";
+  const headerMeta = p.living
+    ? [p.relationship, "Living", headerLoc].filter(Boolean).join(" · ")
+    : (p.relationship || "");
+
+  // Facts → bio → family → photos/stories (photos/stories already inside tabContent order).
+  // Inject family after bio by splitting tabContent markers.
+  let bodyHtml = tabContent;
+  if (relStrip) {
+    if (bodyHtml.includes('class="dossier-bio-block"')) {
+      bodyHtml = bodyHtml.replace(
+        /(<section class="dossier-bio-block">[\s\S]*?<\/section>)/,
+        "$1\n      " + relStrip
+      );
+    } else if (bodyHtml.includes('class="life-facts"')) {
+      bodyHtml = bodyHtml.replace(
+        /(<section class="life-facts"[\s\S]*?<\/section>)/,
+        "$1\n      " + relStrip
+      );
+    } else {
+      bodyHtml = relStrip + bodyHtml;
+    }
+  }
 
   document.getElementById("person-drawer-content").innerHTML = `${heroPlateHtml}
     <div class="person-head person-head-clean${heroSrc ? "" : " no-hero"}">
@@ -4077,16 +4261,25 @@ function renderPersonDrawer() {
         ${headerAvatarHtml}
         <div class="person-identity-text">
           <div class="person-name-row"><h2 class="person-name">${esc(p.name)}</h2>${nickDisplay ? '<span class="person-nick-pill">“' + esc(nickDisplay) + '”</span>' : ""}</div>
-          <div class="person-rel">${esc(p.relationship)}${dates ? " · " + esc(dates) : ""}${firstPlace ? " · " + esc(firstPlace.shortName || firstPlace.name) : ""}</div>
+          <div class="person-rel">${esc(headerMeta)}</div>
         </div>
       </div>
-      ${relStrip}
     </div>
-    <div class="drawer-body dossier-story-first">${tabContent}</div>
+    <div class="drawer-body dossier-story-first">${bodyHtml}</div>
   `;
 
   document.getElementById("person-close")?.addEventListener("click", (e) => { e.stopPropagation(); closePerson(false); });
   bindVideoBlocks(document.getElementById("person-drawer-content"));
+  document.querySelectorAll("#person-drawer-content [data-bio-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const bio = btn.parentElement?.querySelector(".dossier-bio");
+      if (!bio) return;
+      const open = bio.classList.toggle("is-expanded");
+      bio.classList.toggle("is-collapsed", !open);
+      bio.textContent = open ? (bio.dataset.bioFull || bio.textContent) : (bio.dataset.bioShort || bio.textContent);
+      btn.textContent = open ? "Show less" : "Read more";
+    });
+  });
   const hp = document.querySelector("[data-hero-source]");
   if (hp && hp.dataset.heroSource) hp.addEventListener("click", () => openLightbox(hp.dataset.heroSource));
   document.getElementById("show-on-globe-btn")?.addEventListener("click", () => {
@@ -4332,10 +4525,8 @@ function renderSearchResults(q) {
       const nick = p.nickname ? "“" + p.nickname + "”" : "";
       const branch = getBranch(p.branch);
       const subBits = [nick, lifespan(p), branch.shortName || branch.name].filter(Boolean);
-      const face = personFaceImage(p);
-      const lead = face
-        ? personAvatarHtml(p, "avatar-xs")
-        : '<span class="si-dot" style="background:' + branch.color + '"></span>';
+      // Same avatar slot for every row — photo or branch-colored initials.
+      const lead = personAvatarHtml(p, "avatar-xs");
       return `
       <button class="search-item search-person" data-sp="${p.id}">
         ${lead}
