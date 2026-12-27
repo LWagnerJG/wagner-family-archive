@@ -1,5 +1,5 @@
 // Wagner Family Archive — Interactive Archival Web App (v14)
-import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=52";
+import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=63";
 import { ILLUSTRATED_STORIES } from "./stories.js?v=46";
 
 const state = {
@@ -630,18 +630,324 @@ function clearLineageHighlight() {
   applyLineageHighlight();
 }
 
-function personAvatarHtml(p, sizeClass = "") {
+function normalizeAdditionalImage(item) {
+  if (!item) return null;
+  if (typeof item === "string") {
+    return { image: item, caption: "", kind: "" };
+  }
+  if (typeof item === "object" && item.image) {
+    return { image: String(item.image), caption: String(item.caption || ""), kind: String(item.kind || "") };
+  }
+  return null;
+}
+
+/** Explicit curated face photos only — verified by eye. portraitKind in data is unreliable. */
+const CURATED_FACE_BY_PERSON = {
+  "p-jennifer-haas": "/artifacts/parents/jennifer-wagner-inspirivity-2018.jpg",
+  // bifma crops cleaner on the face than the wide DCFP office shot
+  "p-mike-wagner": "/artifacts/parents/mike-wagner-bifma.jpg",
+  "p-willie-haas": "/artifacts/portraits/charles-willie-haas-obit.jpg",
+  "p-marilyn-haas": "/artifacts/portraits/marilyn-rose-haas-gutgsell-vinson-obit.jpg",
+  "p-patricia-haas": "/artifacts/portraits/patricia-v-haas-obit-portrait.jpg",
+  "p-john-g-wibbels": "/artifacts/portraits/john-george-wibbels-memorial-portrait-findagrave.jpg",
+  "p-mary-ann-jerger": "/artifacts/portraits/mary-ann-jerger-haas-portrait-findagrave.jpg",
+  // Verified by eye: nate-tree records are clear people portraits (not documents).
+  "p-glen-brock-brittain": "/nate-tree/assets/records/glen.jpg",
+  "p-betty-nadine-boger": "/nate-tree/assets/records/betty.jpg",
+  "p-charles-january": "/artifacts/portraits/charles-haston-january-portrait-findagrave.jpg",
+  "p-lois-hale": "/assets/brynna-paternal/lois-bernice-pollard-hale-portrait.jpg",
+  "p-darla-ann-pavey-higginbotham": "/assets/brynna-maternal/fg-188196036-darla-ann-higginbotham.jpg",
+  "p-frances-wagner-bauer": "/assets/steve-mom/frances-m-bauer-wagner.jpg",
+  // Tagged gravestone in data — these are real people photos (looked at).
+  "p-mary-ann-thompson-lewis": "/assets/brynna-maternal/fg-25284576-mary-ann-thompson-lewis.jpg",
+  "p-john-calvin-lewis": "/assets/brynna-maternal/fg-25284649-john-calvin-lewis.jpg",
+  "p-amy-adelia-lewis-higginbotham": "/assets/brynna-maternal/fg-25289534-amy-adelia-lewis.jpg",
+  "p-john-william-higginbotham": "/assets/brynna-maternal/fg-25290087-john-william-higginbotham.jpg",
+  "p-william-otto-higginbotham": "/assets/brynna-maternal/fg-25331513-william-otto-higginbotham.jpg",
+  "p-hobart-junior-sanders": "/assets/brynna-maternal/fg-84757771-hobart-junior-sanders.jpg",
+};
+
+const CURATED_FACE_URLS = new Set(Object.values(CURATED_FACE_BY_PERSON));
+
+function isGraveOrMarkerImage(url, kind = "", sourceType = "") {
+  const u = String(url || "").toLowerCase();
+  const k = String(kind || "").toLowerCase();
+  const t = String(sourceType || "").toLowerCase();
+  if (CURATED_FACE_URLS.has(String(url || ""))) return false;
+  if (k === "gravestone" || k === "grave" || k === "marker" || k === "headstone") return true;
+  if (/gravestone|headstone|tombstone|grave-marker|memorial-marker/.test(k)) return true;
+  if (/burial|gravestone|headstone/.test(t)) return true;
+  if (/gravestone|grave-marker|headstone|tombstone/.test(u)) return true;
+  // Most Find-a-Grave fg-* assets in this archive are stones; curated faces are allowlisted above.
+  if (/\/fg-\d+/.test(u) && !CURATED_FACE_URLS.has(String(url || ""))) return true;
+  if (/\/nate-tree\/assets\/records\/(pocket_|census|draft|baptism|b\d+)/.test(u)) return true;
+  if (/census|draft-card|certificate|passenger|courthouse|deed|index-card|pocket_/.test(u)) return true;
+  return false;
+}
+
+/** Avatar/face surface: curated list only. */
+function personFaceImage(p) {
+  if (!p) return null;
+  return CURATED_FACE_BY_PERSON[p.id] || null;
+}
+
+function avatarCropClass(personId, img) {
+  if (!img) return "";
+  if (personId === "p-mike-wagner") return " avatar-crop-mike";
+  if (personId === "p-amy-adelia-lewis-higginbotham") return " avatar-crop-amy";
+  if (personId === "p-john-william-higginbotham") return " avatar-crop-jwh";
+  if (personId === "p-mary-ann-thompson-lewis") return " avatar-crop-mat";
+  return "";
+}
+
+function personAvatarHtml(p, sizeClass = "", { faceOnly = true } = {}) {
   const b = getBranch(p.branch);
-  const img = p.portrait || p.photo;
-  const cls = "person-avatar" + (sizeClass ? " " + sizeClass : "") + (img ? " has-photo" : "");
+  const img = faceOnly ? personFaceImage(p) : (personFaceImage(p) || p.portrait || p.photo || "");
+  const cropClass = avatarCropClass(p.id, img);
+  const cls = "person-avatar" + (sizeClass ? " " + sizeClass : "") + cropClass + (img ? " has-photo" : "");
   if (img) {
     return `<div class="${cls}" data-init="${esc(initials(p.name))}" data-bg="${b.softColor}" data-ink="${b.inkColor}"><img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" decoding="async" onerror="var w=this.parentElement;if(w){w.classList.remove('has-photo');w.style.background=w.dataset.bg;w.style.color=w.dataset.ink;w.textContent=w.dataset.init;}" /></div>`;
   }
   return `<div class="${cls}" style="background:${b.softColor};color:${b.inkColor};">${esc(initials(p.name))}</div>`;
 }
 
+function placeLabelOf(idOrObj) {
+  if (!idOrObj) return "";
+  if (typeof idOrObj === "string" && !idOrObj.startsWith("pl-")) return idOrObj;
+  const pl = typeof idOrObj === "string" ? byId.places.get(idOrObj) : idOrObj;
+  return pl ? (pl.shortName || pl.name || "") : "";
+}
+
+function storyYearOf(st) {
+  if (!st) return null;
+  if (Number.isFinite(st.year)) return st.year;
+  const m = String(st.dateLabel || "").match(/(\d{3,4})/);
+  return m ? Number(m[1]) : null;
+}
+
+/** Silent living-birth floor for story filtering only — never shown in the UI. */
+function livingStoryYearFloor(p) {
+  const now = new Date().getFullYear();
+  const centuryFloor = now - 100;
+  let parentFloor = null;
+  for (const id of p.parents || []) {
+    const par = byId.people.get(id);
+    if (par && Number.isFinite(par.birthYear)) {
+      const cand = par.birthYear + 15;
+      if (parentFloor == null || cand > parentFloor) parentFloor = cand;
+    }
+  }
+  if (parentFloor == null) return centuryFloor;
+  return Math.max(centuryFloor, parentFloor);
+}
+
+function personLifeWindow(p) {
+  const now = new Date().getFullYear();
+  if (p.living) {
+    // Prefer a real birth year. Otherwise use a silent estimate:
+    // max(currentYear - 100, parentBirthYear + 15) — never displayed.
+    const start = p.birthYear || livingStoryYearFloor(p);
+    return { start, end: now + 1 };
+  }
+  const start = p.birthYear || 0;
+  let end = p.deathYear || now;
+  if (!p.deathYear && p.deathDate) {
+    const m = String(p.deathDate).match(/(\d{4})/);
+    if (m) end = Number(m[1]);
+  }
+  return { start, end };
+}
+
+function personNameMentions(p, text) {
+  const hay = String(text || "");
+  if (!hay) return false;
+  const given = String(p.givenName || "").split(/\s+/)[0] || String(p.name || "").split(/\s+/)[0] || "";
+  const nick = String(p.nickname || "").trim();
+  const sur = String(p.surname || "").trim();
+  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (given && given.length > 2 && new RegExp("\\b" + escRe(given) + "\\b", "i").test(hay)) return true;
+  if (nick && nick.length > 1 && hay.toLowerCase().includes(nick.toLowerCase())) return true;
+  // "Nana's Roots" style possessives
+  if (nick && new RegExp("\\b" + escRe(nick) + "'s\\b", "i").test(hay)) return true;
+  if (given && given.length > 2 && sur && new RegExp("\\b" + escRe(given) + "\\b[\\s\\S]{0,24}\\b" + escRe(sur) + "\\b", "i").test(hay)) return true;
+  return false;
+}
+
+/** True when this person is only tagged as the living/descendant pack anchor. */
+function isDescendantStoryAnchorOnly(st, personId) {
+  const pe = st.people || [];
+  if (!pe.includes(personId)) return true;
+  if (pe.length <= 1) return false;
+  const p = byId.people.get(personId);
+  if (!p) return true;
+  const hay = [st.title, st.summary, st.subtitle, st.uniqueHook].filter(Boolean).join(" ");
+  const named = personNameMentions(p, hay);
+  // First-of-many with no name in the copy = lineage packaging, not a personal story.
+  if (pe[0] === personId && !named) return true;
+  const origin = String(st.origin || "");
+  if (pe[0] === personId && /brynna-|deep|ancestors|thin-bridge|medieval/i.test(origin) && !named) return true;
+  return false;
+}
+
+/** Stories actually about this person (named in title, or primary subject). Max 3. */
+function storiesAboutPerson(p, limit = 3) {
+  if (!p) return [];
+  const life = personLifeWindow(p);
+  const scored = [];
+  for (const st of state.data.stories || []) {
+    if (!(st.people || []).includes(p.id)) continue;
+    if (isDescendantStoryAnchorOnly(st, p.id)) continue;
+    const y = storyYearOf(st);
+    if (y != null) {
+      if (life.start != null && y < life.start) continue;
+      if (y > life.end + 1) continue;
+    }
+    const namedTitle = personNameMentions(p, st.title || "");
+    const namedBody = personNameMentions(p, [st.summary, st.subtitle, st.uniqueHook].filter(Boolean).join(" "));
+    const first = (st.people || [])[0] === p.id;
+    // Must be primary subject or named in the title — body-only parentheticals don't count
+    // (e.g. Nana must not get "Two Jasper Families… Mike & Jennifer").
+    if (!first && !namedTitle) continue;
+    let score = 0;
+    if (namedTitle && first) score += 44;
+    else if (namedTitle) score += 32;
+    else if (first && namedBody) score += 24;
+    else if (first) score += 14;
+    if (y != null && life.start != null) score += Math.min(12, Math.max(0, (y - life.start) / 8));
+    else if (y != null) score += 4;
+    scored.push({ st, score, y: y || 0 });
+  }
+  scored.sort((a, b) => b.score - a.score || b.y - a.y);
+  return scored.slice(0, limit).map((x) => x.st);
+}
+
+function personFactsHtml(p) {
+  const rows = [];
+  const push = (label, value) => {
+    if (!value) return;
+    rows.push('<div class="life-fact"><span class="life-fact-label">' + esc(label) + '</span><span class="life-fact-value">' + value + "</span></div>");
+  };
+  if (p.living) {
+    const locs = (p.places || []).map((id) => placeLabelOf(id)).filter(Boolean);
+    // Living: never birth dates/ages. Place once here as "Places" (not "Lives" —
+    // linked places can be hometowns, not current residence).
+    if (locs.length) push("Places", esc(locs.join(" · ")));
+  } else {
+    const bornPlace = placeLabelOf(p.birthPlace) || p.birthPlaceName || "";
+    const diedPlace = placeLabelOf(p.deathPlace) || p.deathPlaceName || "";
+    const born = [p.birthDate || (p.birthYear ? String(p.birthYear) : ""), bornPlace].filter(Boolean).join(" · ");
+    const died = [p.deathDate || (p.deathYear ? String(p.deathYear) : ""), diedPlace].filter(Boolean).join(" · ");
+    push("Born", esc(born));
+    push("Died", esc(died));
+    if (p.burialPlace) push("Burial", esc(p.burialPlace));
+    const used = new Set([p.birthPlace, p.deathPlace].filter(Boolean));
+    const lived = (p.places || [])
+      .filter((id) => !used.has(id))
+      .map((id) => placeLabelOf(id))
+      .filter(Boolean);
+    if (lived.length) push("Places", esc(lived.join(" · ")));
+  }
+  if (!rows.length) return "";
+  return '<section class="life-facts" aria-label="Vital facts">' + rows.join("") + "</section>";
+}
+
+function bioPreviewText(summary, maxChars = 120) {
+  const text = String(summary || "").trim();
+  if (!text) return { preview: "", truncated: false };
+  if (text.length <= maxChars) return { preview: text, truncated: false };
+  let cut = text.slice(0, maxChars);
+  // Prefer a word boundary; keep at least ~70% of the budget so short words don't over-trim.
+  const soft = cut.replace(/\s+\S*$/, "");
+  if (soft.length >= Math.floor(maxChars * 0.7)) cut = soft;
+  // Don't leave a dangling 1–2 character token ("Mt", "A") before the ellipsis.
+  cut = cut.replace(/\s+\S{1,2}$/, "");
+  // Strip trailing punctuation/spaces so we never show "Jasper,…"
+  cut = cut.replace(/[\s.,;:!?…]+$/u, "");
+  return { preview: cut + "…", truncated: true };
+}
+
+function personBioHtml(p) {
+  const summary = String(p.summary || "").trim();
+  if (!summary) return "";
+  const { preview, truncated } = bioPreviewText(summary, 118);
+  return '<section class="dossier-bio-block">'
+    + '<p class="dossier-bio is-collapsed" data-bio-full="' + esc(summary) + '" data-bio-short="' + esc(preview) + '">' + esc(preview) + "</p>"
+    + (truncated ? '<button type="button" class="bio-more" data-bio-toggle="1">Read more</button>' : "")
+    + "</section>";
+}
+
+function imageBasename(url) {
+  return String(url || "").split("?")[0].split("/").pop() || "";
+}
+function sameArchiveImage(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const ba = imageBasename(a), bb = imageBasename(b);
+  return !!(ba && bb && ba === bb);
+}
+
+function personExtraPhotosHtml(p, excludeUrl = "") {
+  const extras = Array.isArray(p?.additionalImages) ? p.additionalImages : [];
+  const items = extras.map(normalizeAdditionalImage).filter((x) => x?.image);
+  const face = personFaceImage(p);
+  const primary = face || p.portrait || p.photo || "";
+  const seen = new Set();
+  const seenBase = new Set();
+  const markSeen = (url) => {
+    if (!url) return;
+    seen.add(url);
+    const base = imageBasename(url);
+    if (base) seenBase.add(base);
+  };
+  if (excludeUrl) markSeen(excludeUrl);
+  if (face) markSeen(face);
+  const ordered = [];
+  const pushUnique = (imgObj, preferFront = false) => {
+    if (!imgObj?.image) return;
+    if (seen.has(imgObj.image) || sameArchiveImage(imgObj.image, excludeUrl) || sameArchiveImage(imgObj.image, face)) return;
+    const base = imageBasename(imgObj.image);
+    if (base && seenBase.has(base)) return;
+    markSeen(imgObj.image);
+    if (preferFront) ordered.unshift(imgObj);
+    else ordered.push(imgObj);
+  };
+  // Archival plates only here — face/hero already shown above. Never pull another person's curated face.
+  items.forEach((item) => {
+    if (CURATED_FACE_URLS.has(item.image) && !sameArchiveImage(item.image, face)) return;
+    pushUnique(item, !isGraveOrMarkerImage(item.image, item.kind));
+  });
+  // Own linked source images as archival plates — skip other people's face photos / hero dupes.
+  (p.sources || []).map((id) => byId.sources.get(id)).filter((s) => s && s.image).forEach((s) => {
+    if (CURATED_FACE_URLS.has(s.image) && !sameArchiveImage(s.image, face)) return;
+    const about = s.people || [];
+    if (about.length && !about.includes(p.id)) return;
+    if (about.length > 1 && about[0] !== p.id) return;
+    pushUnique({ image: s.image, caption: s.title || "", kind: s.type || "" }, false);
+  });
+  const final = ordered.slice(0, 8);
+  if (!final.length) return "";
+  const mixesRecords = final.some((imgObj) =>
+    isGraveOrMarkerImage(imgObj.image, imgObj.kind) ||
+    /record|census|draft|certificate|document|scan|newspaper|obit|clipping/i.test(String(imgObj.kind || "") + " " + String(imgObj.image || ""))
+  );
+  const stripLabel = mixesRecords ? "Photos & records" : "Photos";
+  return '<section class="dossier-photos-wrap"><div class="dossier-section-eyebrow">' + stripLabel + "</div>"
+    + '<div class="person-extra-photos">'
+    + final.map((imgObj) => {
+      const srcMatch = state.data.sources.find((s) => s.image === imgObj.image || sameArchiveImage(s.image, imgObj.image));
+      const openAttr = srcMatch
+        ? ' data-open-source="' + esc(srcMatch.id) + '"'
+        : ' data-open-image="' + esc(imgObj.image) + '" data-open-title="' + esc(imgObj.caption || p.name) + '"';
+      return '<button type="button" class="place-photo-thumb"' + openAttr + '>'
+        + '<img src="' + esc(imgObj.image) + '" alt="' + esc(imgObj.caption || p.name) + '" loading="lazy" decoding="async" />'
+        + (imgObj.caption ? '<span class="place-photo-cap">' + esc(imgObj.caption) + "</span>" : "")
+        + "</button>";
+    }).join("")
+    + "</div></section>";
+}
+
 async function init() {
-  const res = await fetch("/data/archive.json?v=46");
+  const res = await fetch("/data/archive.json?v=63");
   state.data = await res.json();
 
   state.data.branches.forEach((b) => byId.branches.set(b.id, b));
@@ -757,6 +1063,8 @@ function bindGlobalChrome() {
       if (state.lightboxSourceId) { closeLightbox(); return; }
       if (document.getElementById("search-modal").getAttribute("aria-hidden") === "false") { closeSearch(); return; }
       if (document.getElementById("about-modal").getAttribute("aria-hidden") === "false") { closeAbout(); return; }
+      const peek = document.getElementById("peek-card");
+      if (peek?.classList.contains("visible")) { hidePeekCard(true); return; }
       if (state.selectedPersonId) { closePerson(); return; }
       if (state.selectedPlaceId) { state.selectedPlaceId = null; renderPlaceDrawer(); }
     }
@@ -889,10 +1197,10 @@ function updateMobileZoomReset(show) {
 
 // ===== VIEW 1: TREE (FAN CHART + PEDIGREE + ILLUSTRATED STORIES) =====
 const STORY_HIGHLIGHTS = [
-  { id: "p-glen-brock-brittain", year: "1944", title: "SGT Glen Brittain", img: "/artifacts/portraits/glen-brock-brittain-obit.jpg" },
+  { id: "p-glen-brock-brittain", year: "1944", title: "SGT Glen Brittain", img: "/nate-tree/assets/records/glen.jpg" },
   { id: "p-patricia-haas", year: "1940", title: "Grandma Pat", img: "/artifacts/portraits/patricia-v-haas-obit-portrait.jpg" },
   { id: "p-william-marshal", year: "1219", title: "William Marshal", img: "/artifacts/william-marshal-effigy-temple-church.jpg" },
-  { id: "p-betty-nadine-boger", year: "1950", title: "Betty Brittain", img: "/artifacts/portraits/betty-nadine-brittain-obit.jpg" },
+  { id: "p-betty-nadine-boger", year: "1950", title: "Betty Brittain", img: "/nate-tree/assets/records/betty.jpg" },
   { id: "p-james-scott-brenton-sr", year: "1782", title: "Battle of Blue Licks", img: "/artifacts/battle-of-blue-licks-1782.jpg" },
   { id: "p-capt-john-english-1612", year: "1659", title: "House of Burgesses", img: "/artifacts/colonial-virginia-williamsburg.jpg" },
   { id: "p-peter-brenton-sr", year: "1817", title: "Petersburg Founder", img: "/artifacts/pike-county-courthouse-in.jpg" },
@@ -981,8 +1289,7 @@ function renderTreeView(autoFrame = true) {
     stage.innerHTML = '<div class="tree-viewport fan-canvas-viewport" id="tree-viewport">'
       + '<canvas id="fan-canvas" class="fan-canvas"></canvas>'
       + '</div>'
-      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>'
-      + familyDockHtml();
+      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>';
     setupFanCanvasSize();
   } else {
     // Tree is always the 360° wheel; pedigree path kept only as a non-default escape hatch.
@@ -991,8 +1298,7 @@ function renderTreeView(autoFrame = true) {
     stage.innerHTML = '<div class="tree-viewport fan-canvas-viewport" id="tree-viewport">'
       + '<canvas id="fan-canvas" class="fan-canvas"></canvas>'
       + '</div>'
-      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>'
-      + familyDockHtml();
+      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>';
     setupFanCanvasSize();
   }
 
@@ -1018,12 +1324,11 @@ function renderTreeView(autoFrame = true) {
   });
 
   bindTreeInteractions();
-  bindFamilyDock(stage);
   applyLineageHighlight();
   if (autoFrame) {
     state.activeEra = "full";
     fitTree(false);
-    // Refit after dock/topbar layout so the full wheel clears the family dock on phones.
+    // Refit after topbar layout so the wheel uses the reclaimed bottom space.
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (state.view === "tree" && state.treeLayout === "fan") fitTree(false);
     }));
@@ -1124,7 +1429,7 @@ function renderMobilePedigreeView() {
         }).join("")}
       </div>
 
-      <article class="mped-focus-card" style="--branch-c:${b.color}">
+      <article class="mped-focus-card is-tappable" style="--branch-c:${b.color}" id="mped-focus-open" tabindex="0" role="button" aria-label="Open ${esc(p.name)} profile">
         <div class="mped-focus-eyebrow">GEN ${p.generation} · ${esc(b.shortName)}${dates ? " · " + esc(dates) : ""}</div>
         <div class="mped-focus-head">
           ${personAvatarHtml(p, "avatar-lg")}
@@ -1136,7 +1441,6 @@ function renderMobilePedigreeView() {
         </div>
         ${p.summary ? `<p class="mped-focus-summary">${esc(p.summary)}</p>` : ""}
         <div class="mped-focus-actions">
-          <button class="pill mped-btn-primary" id="mped-open-dossier">Open Dossier</button>
           ${firstPl ? `<button class="pill pill-sm" id="mped-show-globe">Show on Globe</button>` : ""}
         </div>
       </article>
@@ -1179,7 +1483,15 @@ function renderMobilePedigreeView() {
       renderMobilePedigreeView();
     });
   });
-  document.getElementById("mped-open-dossier")?.addEventListener("click", () => openPerson(focusId, "story"));
+  const mpedFocus = document.getElementById("mped-focus-open");
+  const openMpedProfile = () => openPerson(focusId, "story");
+  mpedFocus?.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return;
+    openMpedProfile();
+  });
+  mpedFocus?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMpedProfile(); }
+  });
   document.getElementById("mped-show-globe")?.addEventListener("click", () => firstPl && jumpToPlaceOnGlobe(firstPl.id));
 }
 
@@ -1467,13 +1779,15 @@ function buildFanScene() {
     const ranges = occupied.get(g) || [];
     for (const [f0, f1] of ranges) {
       if (f1 - f0 < 0.05) continue;
-      const padF = Math.min(0.004 * totalSpan, (f1 - f0) * 0.05);
+      // Don't outline nearly-full circles — they read as the thick outer rings.
+      if ((f1 - f0) > totalSpan * 0.92 && g > 6) continue;
+      const padF = Math.min(0.003 * totalSpan, (f1 - f0) * 0.03);
       bgRings.push({
         r,
         a0Rad: ((f0 - padF) * Math.PI) / 180,
         a1Rad: ((f1 + padF) * Math.PI) / 180,
-        stroke: isMajor ? "rgba(138,106,54,0.42)" : "rgba(140,122,92,0.24)",
-        sw: isMajor ? 1.15 : 0.7
+        stroke: isMajor ? "rgba(138,106,54,0.28)" : "rgba(140,122,92,0.14)",
+        sw: isMajor ? 0.9 : 0.55
       });
     }
     if (milestones.has(g) && ranges.length) {
@@ -1533,8 +1847,9 @@ function buildFanScene() {
   for (let g = 1; g <= maxGen; g++) {
     const items = (byId.byGen.get(g) || []).slice().sort((a, b) => a.frac - b.frac);
     if (!items.length) continue;
-    const baseR0 = radii[g - 1] + (g <= 6 ? 1.8 : 1.1);
-    const r1 = radii[g] - (g <= 6 ? 1.8 : 1.1);
+    // Keep a slim separator between gens — thick radial gaps read as the "ring" glitch.
+    const baseR0 = radii[g - 1] + (g <= 6 ? 1.05 : 0.65);
+    const r1 = radii[g] - (g <= 6 ? 1.05 : 0.65);
     const genList = [];
 
     for (const it of items) {
@@ -1552,9 +1867,16 @@ function buildFanScene() {
         popBannerSpan[it.popBranch] = cur ? [Math.min(cur[0], rawA0), Math.max(cur[1], rawA1)] : [rawA0, rawA1];
       }
       const spanDeg = rawA1 - rawA0;
-      const padDeg = Math.min(0.12, spanDeg * 0.05);
-      const a0Deg = rawA0 + padDeg;
-      const a1Deg = rawA1 - padDeg;
+      if (!(spanDeg > 0)) continue;
+      // Never expand or invert: padding must stay well below half the span.
+      // (A forced minimum span used to widen tiny outer wedges until they overlapped into solid rings.)
+      const padDeg = spanDeg < 0.45 ? 0 : Math.min(0.08, spanDeg * 0.03, spanDeg * 0.18);
+      let a0Deg = rawA0 + padDeg;
+      let a1Deg = rawA1 - padDeg;
+      if (a1Deg <= a0Deg) {
+        a0Deg = rawA0;
+        a1Deg = rawA1;
+      }
       const a0Rad = (a0Deg * Math.PI) / 180;
       const a1Rad = (a1Deg * Math.PI) / 180;
       const aMidDeg = (rawA0 + rawA1) / 2;
@@ -1570,7 +1892,8 @@ function buildFanScene() {
       const fill = popMeta
         ? (g >= 5 ? popMeta.outerFill : popMeta.fill)
         : ((g >= 5 && b.outerColor) ? b.outerColor : b.color);
-      const strokeWidth = g <= 6 ? 1.1 : 0.75;
+      // Skip edge strokes on hairline wedges — stroking them stacks into dark concentric rings.
+      const strokeWidth = arcPx < 1.2 ? 0 : g <= 6 ? 0.95 : g <= 12 ? 0.55 : 0.35;
 
       let dates = lifespan(person);
       if (person.nickname) {
@@ -1601,17 +1924,22 @@ function buildFanScene() {
       let displayName = (first && sur) ? (first + " " + sur) : (person.name || sur || first);
       if (person.id === "p-glenda-wagner") displayName = "Glenda Wagner";
       if (person.id === "p-sallady-mother") displayName = "Margaret Sallady";
-      if (displayName.length > 22) {
-        displayName = (person.name || displayName).replace(/,\s*\d.*$/, "").slice(0, 22);
+      // Fit the label to the wedge: prefer first+surname, then first, then a short clip.
+      const charBudget = g <= 4 ? 3.35 : g <= 8 ? 2.85 : 2.45;
+      const maxChars = Math.max(4, Math.floor(availW / charBudget));
+      if (displayName.length > maxChars) {
+        if (first && first.length <= maxChars) displayName = first;
+        else if (sur && sur.length <= maxChars && sur.length >= 3) displayName = sur;
+        else displayName = displayName.slice(0, Math.max(4, maxChars - 1)).replace(/\s+\S*$/, "") || displayName.slice(0, maxChars);
       }
 
-      const maxFsForHeight = g <= 2 ? 16 : g <= 4 ? 13 : Math.min(10.5, availH * 0.36);
-      const maxFsForWidth = availW / Math.max(5.5, displayName.length * 0.56);
+      const maxFsForHeight = g <= 2 ? 16 : g <= 4 ? 13 : Math.min(10.5, availH * 0.4);
+      const maxFsForWidth = availW / Math.max(4.4, displayName.length * 0.5);
       const crossThick = isTangential ? ringThick : arcPx;
       const alongLen = isTangential ? arcPx : ringThick;
       const baseFont = Math.min(maxFsForHeight, maxFsForWidth);
-      const fitFont = Math.min(baseFont, crossThick * 0.62, (alongLen * 0.88) / Math.max(3, displayName.length * 0.5));
-      const nameFs = Math.max(Math.min(0.8, crossThick * 0.62), fitFont);
+      const fitFont = Math.min(baseFont, crossThick * 0.68, (alongLen * 0.92) / Math.max(3, displayName.length * 0.46));
+      const nameFs = Math.max(Math.min(0.9, crossThick * 0.66), fitFont);
       const dateFs = Math.min(Math.max(1.1, nameFs * 0.72), nameFs * 0.8);
       const placeFs = Math.min(Math.max(0.9, nameFs * 0.56), nameFs * 0.66);
 
@@ -1716,12 +2044,19 @@ function setupFanCanvasSize() {
   const canvas = document.getElementById("fan-canvas");
   const vp = document.getElementById("tree-viewport");
   if (!canvas || !vp) return false;
+  // Keep DPR at 2 — sharper than 1 without the cost of full Retina 3× paints on phones.
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cssW = Math.max(1, vp.clientWidth || window.innerWidth);
   const cssH = Math.max(1, vp.clientHeight || window.innerHeight);
   const targetW = Math.round(cssW * dpr);
   const targetH = Math.round(cssH * dpr);
   if (canvas.width !== targetW || canvas.height !== targetH) {
+    // Avoid reallocating the backing store mid-gesture (causes flash/lag).
+    if (fanGestureActive || fanAnimActive || treeVel?.raf) {
+      canvas._cssW = cssW;
+      canvas._cssH = cssH;
+      return false;
+    }
     canvas.width = targetW;
     canvas.height = targetH;
     canvas.style.width = cssW + "px";
@@ -1744,6 +2079,12 @@ function requestFanRender() {
     fanRenderPending = false;
     renderFanCanvas();
   });
+}
+
+/** Paint in the same frame during gestures — avoid a second rAF of lag. */
+function paintFanNow() {
+  fanRenderPending = false;
+  renderFanCanvas();
 }
 
 function getFanHatchPattern(ctx) {
@@ -1844,9 +2185,12 @@ function renderFanCanvas() {
     let alphaMul = 1;
     if (w.dimmed) alphaMul = 0.14;
     else if (hasLineage && !onPath) alphaMul = 0.36;
-    // Fade deep outer rings at the default fit so long branches don't dominate.
-    if (!onPath && !isTarget && !isHovered && w.gen > 8) {
-      alphaMul *= Math.max(0.16, 1 - (w.gen - 8) * 0.085);
+    // Soften deep outer rings at the default fit, but keep them visible (every gen still paints).
+    if (!onPath && !isTarget && !isHovered && w.gen > 10) {
+      const fit = state.fitScale || 0.3;
+      const zoomBoost = Math.min(1, Math.max(0, (s / fit - 1.05) / 2.2));
+      const fade = Math.max(0.28, 1 - (w.gen - 10) * 0.055);
+      alphaMul *= fade + (1 - fade) * zoomBoost;
     }
 
     const baseOp = w.isCompiledOuter ? (w.fillOpacity * 0.72) : w.fillOpacity;
@@ -1884,10 +2228,12 @@ function renderFanCanvas() {
       }
     }
 
-    if (!w.isCompiledOuter && !w.isThinBridgeWedge) {
+    if (!w.isCompiledOuter && !w.isThinBridgeWedge && w.strokeWidth > 0) {
       ctx.globalAlpha = alphaMul;
       ctx.strokeStyle = "#f7f2e8";
       ctx.lineWidth = w.strokeWidth / s;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "butt";
       ctx.stroke(w.path2D);
     }
 
@@ -1905,28 +2251,28 @@ function renderFanCanvas() {
     const forceLabel = onPath || isTarget || isHovered;
     const mobileQuiet = window.innerWidth < 700 && w.gen > 5 && !forceLabel;
     const closeGen = w.gen <= 4 || forceLabel;
-    const crossNeed = closeGen ? 5 : mobileQuiet ? 11 : 7;
-    const alongNeed = closeGen ? 8 : mobileQuiet ? 18 : 12;
-    const swNeed = closeGen ? 14 : mobileQuiet ? 34 : 22;
-    const nfsNeed = closeGen ? 3.8 : mobileQuiet ? 6.4 : 5.2;
-    if (forceLabel || (w.gen <= 2 && nfs >= 3.0) || (scrCross >= crossNeed && scrAlong >= alongNeed && sw >= swNeed && sh >= 7 && nfs >= nfsNeed)) {
+    // Gentler thresholds so names fade in earlier and stay readable in their wedges.
+    const crossNeed = closeGen ? 4.0 : mobileQuiet ? 8 : 5.5;
+    const alongNeed = closeGen ? 6.5 : mobileQuiet ? 12 : 9;
+    const swNeed = closeGen ? 11 : mobileQuiet ? 24 : 16;
+    const nfsNeed = closeGen ? 3.1 : mobileQuiet ? 5.0 : 4.2;
+    if (forceLabel || (w.gen <= 3 && nfs >= 3.0) || (scrCross >= crossNeed && scrAlong >= alongNeed && sw >= swNeed && sh >= 6.5 && nfs >= nfsNeed)) {
       labelQueue.push({ w, alphaMul: forceLabel ? Math.max(alphaMul, 0.9) : alphaMul, sw, sh, nfs, forceLabel });
     }
   }
 
-  // 4. Highlighted lineage glow + active/hover crisp borders ON TOP
+  // 4. Highlighted lineage stroke + active/hover crisp borders ON TOP (no shadowBlur blur)
   if (highlighted.length) {
     ctx.globalAlpha = 1;
     for (let i = 0; i < highlighted.length; i++) {
       const { w, onPath, isTarget, isHovered } = highlighted[i];
       if (onPath) {
-        ctx.save();
-        ctx.shadowColor = "rgba(197, 147, 56, 0.72)";
-        ctx.shadowBlur = 7;
-        ctx.strokeStyle = "#d49a2a";
-        ctx.lineWidth = 2.6 / s;
+        ctx.strokeStyle = "rgba(212, 154, 42, 0.38)";
+        ctx.lineWidth = 4.2 / s;
         ctx.stroke(w.path2D);
-        ctx.restore();
+        ctx.strokeStyle = "#d49a2a";
+        ctx.lineWidth = 2.2 / s;
+        ctx.stroke(w.path2D);
       }
       if (isTarget || isHovered) {
         ctx.strokeStyle = "#1f1d1a";
@@ -1945,10 +2291,10 @@ function renderFanCanvas() {
       let nameOp = 0;
       if (forceLabel) {
         nameOp = Math.min(1, Math.max(0.62, nfs / 5.5, sw / 28));
-      } else if (w.gen <= 2) {
-        nameOp = 1;
-      } else if (sw >= 24 && sh >= 8.5 && nfs >= 5.6) {
-        nameOp = Math.min(1, (sw - 22) / 14, (sh - 8) / 6, (nfs - 5.2) / 3.0);
+      } else if (w.gen <= 3) {
+        nameOp = Math.min(1, Math.max(0.55, nfs / 4.8, sw / 18));
+      } else if (sw >= 18 && sh >= 7 && nfs >= 4.4) {
+        nameOp = Math.min(1, (sw - 16) / 14, (sh - 6.5) / 6, (nfs - 4.2) / 3.0);
       }
       if (nameOp <= 0.02) continue;
 
@@ -2325,10 +2671,14 @@ function animateTreeTo(targetTx, targetTy, targetScale, dur = 320) {
   fanAnimActive = true; // v18: GPU preview during eased fly-to, crisp commit at the end
   const s0 = state.scale, x0 = state.tx, y0 = state.ty;
   const s1 = Math.max(MIN_TREE_SCALE, Math.min(MAX_TREE_SCALE, targetScale));
+  // Slightly longer zooms feel smoother on phones; keep short hops snappy.
+  const dist = Math.hypot(targetTx - x0, targetTy - y0) + Math.abs(Math.log((s1 + 0.01) / (s0 + 0.01))) * 180;
+  const useDur = Math.max(dur, Math.min(720, dur + dist * 0.18));
   const t0 = performance.now();
   function step(now) {
-    const u = Math.min(1, (now - t0) / dur);
-    const ease = 1 - Math.pow(1 - u, 3);
+    const u = Math.min(1, (now - t0) / useDur);
+    // Ease-in-out cubic — soft start/stop for zoom transitions.
+    const ease = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
     state.scale = s0 + (s1 - s0) * ease;
     state.tx = x0 + (targetTx - x0) * ease;
     state.ty = y0 + (targetTy - y0) * ease;
@@ -2523,18 +2873,15 @@ function bindTreeInteractions() {
         zoomToFanHit(hit, 350);
         return;
       }
-      // Tap a person/branch: smoothly zoom so close generations are readable, with peek + back.
+      // Tap a person/branch: highlight immediately, then fly once the peek is painted.
       if (tapTimer) clearTimeout(tapTimer);
+      highlightPersonOnFan(hit.id);
+      showPeekCard(hit.id);
+      updateTreeBackChip(true);
       tapTimer = setTimeout(() => {
         tapTimer = null;
-        highlightPersonOnFan(hit.id);
-        showPeekCard(hit.id);
-        updateTreeBackChip(true);
-        // Fly after peek paints so the selected name sits in the open band above the card.
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => flyToPersonWedge(hit.id, 520));
-        });
-      }, 180);
+        requestAnimationFrame(() => flyToPersonWedge(hit.id, 420));
+      }, 40);
     });
   } else {
     // Pedigree SVG: DOM-based hover & click
@@ -2692,7 +3039,7 @@ function bindTreeInteractions() {
       trackTreeVelocity(p.x, p.y);
       scheduleTreeTransform();
     } else if (tpts.size >= 2) {
-      if (tMode !== "pinch") { beginPinch(); return; }
+      if (tMode !== "pinch") beginPinch();
       const [a, b] = twoPts();
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
       const midX = (a.x + b.x) / 2;
@@ -2779,8 +3126,24 @@ function startTreeInertia() {
     last = now;
     state.tx += vx * dt;
     state.ty += vy * dt;
-    const decay = Math.pow(0.92, dt); // exponential damping
+    const decay = Math.pow(0.90, dt); // slightly snappier damping
     vx *= decay; vy *= decay;
+    // Only soft-clamp overall tree bounds — do NOT pull toward the hub while zoomed into a branch.
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const sc = state.fanScene;
+    if (sc && sc.fullBBox) {
+      const bb = sc.fullBBox;
+      const s = state.scale;
+      const minX = state.tx + bb.x * s;
+      const maxX = state.tx + (bb.x + bb.width) * s;
+      const minY = state.ty + bb.y * s;
+      const maxY = state.ty + (bb.y + bb.height) * s;
+      const pad = 48;
+      if (maxX < pad) { state.tx += (pad - maxX) * 0.18; vx *= 0.7; }
+      else if (minX > vw - pad) { state.tx -= (minX - (vw - pad)) * 0.18; vx *= 0.7; }
+      if (maxY < pad) { state.ty += (pad - maxY) * 0.18; vy *= 0.7; }
+      else if (minY > vh - pad) { state.ty -= (minY - (vh - pad)) * 0.18; vy *= 0.7; }
+    }
     applyTreeTransform();
     if (Math.hypot(vx, vy) > 0.15) treeVel.raf = requestAnimationFrame(step);
     else { treeVel.raf = null; commitFanSoon(); }
@@ -2840,19 +3203,10 @@ function fitTree(animate = false) {
   const isMob = vw < 700;
   const topbar = document.querySelector(".topbar");
   const topbarH = topbar ? topbar.getBoundingClientRect().height : (isMob ? 70 : 58);
-  const dock = document.getElementById("family-dock");
-  let dockH = 0;
-  if (dock && !dock.hidden) {
-    const dr = dock.getBoundingClientRect();
-    dockH = Math.max(isMob ? 88 : 56, Math.ceil(vh - dr.top) + 14);
-  } else if (isMob) {
-    dockH = 96;
-  } else {
-    dockH = 24;
-  }
+  // Family quick-jump dock removed — only a light bottom margin (peek covers itself).
   const padX = isMob ? 26 : 52;
   const padTop = topbarH + (isMob ? 14 : 16);
-  const padBottom = dockH + (isMob ? 12 : 24);
+  const padBottom = isMob ? 20 : 28;
   const padY = padTop + padBottom;
   const sc = Math.min((vw - padX * 2) / w, (vh - padY) / h, isMob ? 1.35 : 1.45);
   const targetScale = Math.max(MIN_TREE_SCALE, sc);
@@ -2998,7 +3352,8 @@ function previewFanView(fanSvg, vp) {
 function applyTreeTransform(forceCommit = false) {
   sanitizeTreeState();
   if (state.treeLayout === "fan" && state.fanScene) {
-    if (forceCommit) renderFanCanvas();
+    // Always coalesce to one paint per frame — sync full redraws on every input lag phones.
+    if (forceCommit) paintFanNow();
     else requestFanRender();
   } else {
     const layer = document.getElementById("tree-canvas-layer");
@@ -3466,9 +3821,13 @@ function applyJourneyUi(payload) {
   const track = document.getElementById("journey-track");
   if (!yearEl || !placeEl) return;
 
-  const traveling = payload.mode === "travel" && payload.travelingTo;
+  let travelingTo = payload.travelingTo || null;
+  if (payload.mode === "travel" && !travelingTo && payload.pathway?.waypoints) {
+    travelingTo = payload.pathway.waypoints[(payload.stopIndex || 0) + 1] || null;
+  }
+  const traveling = payload.mode === "travel" && travelingTo;
   // While traveling, show the NEXT stop's name + year. While dwelling, show the current stop.
-  const shown = traveling ? payload.travelingTo : (payload.stop || null);
+  const shown = traveling ? travelingTo : (payload.stop || null);
   const year = shown?.year || "—";
   const place = shown?.name || "";
   yearEl.textContent = year;
@@ -3504,6 +3863,7 @@ function applyJourneyUi(payload) {
     track.innerHTML = dots.join("");
     track.querySelectorAll("[data-jstop]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        clearPathwayPlayTimer();
         const i = Number(btn.dataset.jstop);
         state.globe?.focusStop(state.activePathwayId, i);
       });
@@ -3513,6 +3873,13 @@ function applyJourneyUi(payload) {
   updateJourneyDockVisibility();
 }
 
+function clearPathwayPlayTimer() {
+  if (state.pathwayPlayTimer) {
+    clearTimeout(state.pathwayPlayTimer);
+    state.pathwayPlayTimer = null;
+  }
+}
+
 function bindJourneyDock() {
   const sel = document.getElementById("journey-pathway");
   sel?.addEventListener("change", () => {
@@ -3520,19 +3887,26 @@ function bindJourneyDock() {
     state.activePathwayId = id;
     state.selectedPlaceId = null;
     state.selectedCluster = null;
+    clearPathwayPlayTimer();
     renderPlaceDrawer();
     updateJourneyDockVisibility();
     requestAnimationFrame(() => {
       state.globe?.selectPathway(id, { play: false });
       // Auto-start once the earliest stop is framed in the visible map band.
-      setTimeout(() => state.globe?.playJourney?.(), 520);
+      clearPathwayPlayTimer();
+      state.pathwayPlayTimer = setTimeout(() => {
+        state.pathwayPlayTimer = null;
+        state.globe?.playJourney?.();
+      }, 480);
     });
   });
   document.getElementById("journey-play")?.addEventListener("click", () => {
+    clearPathwayPlayTimer();
     if (state.globe?.isJourneyPlaying?.()) state.globe.pauseJourney();
     else state.globe?.playJourney?.();
   });
   document.getElementById("journey-replay")?.addEventListener("click", () => {
+    clearPathwayPlayTimer();
     state.globe?.replayJourney?.();
   });
 }
@@ -3542,8 +3916,7 @@ function pmZoomBy(factor) {
 }
 
 function fitPlacesMap() {
-  state.globe?.replayJourney?.();
-  state.globe?.pauseJourney?.();
+  clearPathwayPlayTimer();
   const pw = getPathwayById(state.activePathwayId);
   if (pw?.waypoints?.[0]) {
     state.globe?.focusStop(state.activePathwayId, 0);
@@ -3742,32 +4115,56 @@ function bindVideoBlocks(root) {
   });
 }
 
-function findHeroSourceForPerson(p) {
-  const img = p.portrait || p.photo;
-  if (img) {
-    const own = state.data.sources.find((s) => s.image === img);
-    if (own) return own;
-    return { id: (p.sources || [])[0] || "", image: img, title: p.fullName || p.name };
+function findFaceSourceForPerson(p) {
+  const face = personFaceImage(p);
+  if (!face) return null;
+  const own = state.data.sources.find((s) => s.image === face || sameArchiveImage(s.image, face));
+  if (own) return own;
+  return { id: "", image: face, title: p.fullName || p.name };
+}
+
+function openImageLightbox(imageUrl, title = "") {
+  if (!imageUrl) return;
+  const existing = state.data.sources.find((s) => s.image === imageUrl || sameArchiveImage(s.image, imageUrl));
+  if (existing) {
+    openLightbox(existing.id);
+    return;
   }
-  const direct = (p.sources || []).map((id) => byId.sources.get(id)).filter((s) => s && s.image);
-  if (direct.length) return direct[0];
-  const rev = state.data.sources.find((s) => s.image && (s.people || []).includes(p.id));
-  return rev || null;
+  const tempId = "tmp-img:" + imageUrl;
+  if (!byId.sources.has(tempId)) {
+    byId.sources.set(tempId, {
+      id: tempId,
+      image: imageUrl,
+      title: title || "Photo",
+      type: "Photo",
+      date: "",
+      repository: "",
+      summary: "",
+      people: [],
+      status: "verified",
+    });
+  }
+  openLightbox(tempId, [tempId]);
 }
 
 function renderPersonDrawer() {
   const p = byId.people.get(state.selectedPersonId);
   if (!p) return;
-  const b = getBranch(p.branch);
-  const dates = lifespan(p);
-  const heroSrc = findHeroSourceForPerson(p);
-  const heroPlateHtml = heroSrc ? (
-    '<div class="drawer-hero-plate" data-hero-source="' + esc(heroSrc.id) + '">'
-    + '<img src="' + esc(heroSrc.image) + '" alt="' + esc(heroSrc.title) + '" />'
-    + '</div>'
-  ) : "";
   const firstPlace = (p.places || []).map((id) => byId.places.get(id)).find(Boolean);
-  const avatarHtml = personAvatarHtml(p);
+  const faceImg = personFaceImage(p);
+  const faceSrc = findFaceSourceForPerson(p);
+  const cropClass = avatarCropClass(p.id, faceImg).trim();
+  let headerPortraitHtml;
+  if (faceImg) {
+    const openAttr = faceSrc?.id
+      ? ' data-open-source="' + esc(faceSrc.id) + '"'
+      : ' data-open-image="' + esc(faceImg) + '" data-open-title="' + esc(p.name) + '"';
+    headerPortraitHtml = '<button type="button" class="person-portrait-frame' + (cropClass ? " " + cropClass : "") + '"' + openAttr + ' aria-label="Open portrait of ' + esc(p.name) + '">'
+      + '<img src="' + esc(faceImg) + '" alt="' + esc(p.name) + '" loading="lazy" decoding="async" />'
+      + "</button>";
+  } else {
+    headerPortraitHtml = personAvatarHtml(p, "avatar-lg");
+  }
   const nickRaw = p.nickname ? String(p.nickname).trim() : "";
   const nameAlreadyHasNick = !!(nickRaw && new RegExp("[\"“']" + nickRaw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[\"”']", "i").test(String(p.name || "")));
   const nickDisplay = nickRaw && !nameAlreadyHasNick ? nickRaw : "";
@@ -3781,35 +4178,40 @@ function renderPersonDrawer() {
     .concat(spouses.map((r) => ({ r, role: "Spouse" })))
     .concat(children.slice(0, 5).map((r) => ({ r, role: "Child" })));
 
+  const isSubView = state.personTab === "family" || state.personTab === "sources" || state.personTab === "notes";
+  const backToProfileHtml = isSubView
+    ? '<button type="button" class="drawer-back-profile" data-ptab="story" aria-label="Back to profile"><span aria-hidden="true">←</span> Profile</button>'
+    : "";
+
   let tabContent = "";
   if (state.personTab === "story") {
-    const linkedPlaces = (p.places || []).map((id) => byId.places.get(id)).filter(Boolean);
-    const linkedStories = (state.data.stories || []).filter((st) => (st.people || []).includes(p.id));
     const srcCount = (p.sources || []).length;
-    const storiesHtml = linkedStories.length ? '<section class="dossier-stories-wrap"><div class="dossier-section-eyebrow">Stories</div>'
-      + linkedStories.map((st) => {
-        const sb = getBranch(st.branch);
-        return '<article class="dossier-story-card is-clickable" data-open-story="' + esc(st.id) + '">'
-          + '<div class="dossier-story-head"><span class="fan-legend-dot" style="background:' + sb.color + '"></span><h4 class="dossier-story-title">' + esc(st.title) + '</h4></div>'
-          + '<p class="dossier-story-body">' + esc((st.summary || "").slice(0, 180)) + ((st.summary || "").length > 180 ? "…" : "") + '</p>'
-          + '<span class="dossier-story-cta">Read →</span></article>';
-      }).join("") + '</section>' : "";
-    const popDualHtml = p.id === "p-steve-wagner" ? '<section class="pop-dual-card"><p class="pop-dual-copy">Steve “Pop” Wagner bridges January &amp; Salladay and Wagner &amp; Boyer — both on the 360° wheel.</p><button class="pill pill-sm pop-focus-btn" data-focus-poplines="1" type="button">Focus Both Lines</button></section>' : "";
-    // Header already shows relationship · dates · primary place — don't repeat them in the body.
-    const extraPlaces = linkedPlaces.filter((pl) => !firstPlace || pl.id !== firstPlace.id).slice(0, 3);
-    const extraPlacesHtml = extraPlaces.length
-      ? '<div class="dossier-extra-places">Also: ' + esc(extraPlaces.map((pl) => pl.shortName || pl.name).join(" · ")) + '</div>'
+    const photosHtml = personExtraPhotosHtml(p, faceImg || "");
+    const aboutStories = storiesAboutPerson(p, 3);
+    const storiesHtml = aboutStories.length
+      ? '<section class="dossier-stories-wrap"><div class="dossier-section-eyebrow">Stories</div>'
+        + aboutStories.map((st) => {
+          const y = storyYearOf(st);
+          return '<button type="button" class="dossier-story-row" data-open-story="' + esc(st.id) + '">'
+            + '<span class="dossier-story-row-year">' + esc(y != null ? String(y) : "—") + "</span>"
+            + '<span class="dossier-story-row-title">' + esc(st.title) + "</span>"
+            + '<span class="dossier-story-row-go" aria-hidden="true">→</span></button>';
+        }).join("")
+        + "</section>"
+      : "";
+    const popDualHtml = p.id === "p-steve-wagner"
+      ? '<section class="pop-dual-card"><p class="pop-dual-copy">Steve “Pop” Wagner bridges January &amp; Salladay and Wagner &amp; Boyer — both on the 360° wheel.</p><button type="button" class="text-link pop-focus-btn" data-focus-poplines="1">Focus Both Lines</button></section>'
       : "";
     tabContent = `
+      ${personFactsHtml(p)}
       ${popDualHtml}
-      <div class="dossier-bio">${esc(p.summary)}</div>
-      ${extraPlacesHtml}
+      ${personBioHtml(p)}
+      ${photosHtml}
       ${storiesHtml}
       <div class="dossier-more-row">
         ${srcCount ? `<button class="text-link" data-ptab="sources">${srcCount} source${srcCount === 1 ? "" : "s"}</button>` : ""}
         ${(p.notes || "").trim() ? '<button class="text-link" data-ptab="notes">Notes</button>' : ""}
-        ${statusBadgeHtml(p.status)}
-        ${p.living ? '<span class="badge badge-living"><span class="badge-dot"></span>Living · Private</span>' : ""}
+        ${!p.living ? statusBadgeHtml(p.status) : ""}
       </div>
       ${videoBlockHtml(p.video)}
     `;
@@ -3826,11 +4228,11 @@ function renderPersonDrawer() {
         </button>
       `).join("")}
     `;
-    tabContent = section(partnerTitle, partners) + section("Parents", parents) + section("Spouses", spouses) + section("Children", children) + section("Siblings", siblings);
-    if (!tabContent) tabContent = `<p style="color:var(--ink-3);">No additional family links recorded yet.</p>`;
+    tabContent = backToProfileHtml + section(partnerTitle, partners) + section("Parents", parents) + section("Spouses", spouses) + section("Children", children) + section("Siblings", siblings);
+    if (!tabContent.replace(backToProfileHtml, "")) tabContent = backToProfileHtml + `<p style="color:var(--ink-3);">No additional family links recorded yet.</p>`;
   } else if (state.personTab === "sources") {
     const srcs = (p.sources || []).map((id) => byId.sources.get(id)).filter(Boolean);
-    tabContent = srcs.length ? srcs.map((s) => `
+    tabContent = backToProfileHtml + (srcs.length ? srcs.map((s) => `
       <div class="source-mini">
         <div class="source-mini-title">${esc(s.title)}</div>
         <div class="source-mini-meta">${esc(s.type)} · ${esc(s.date)} · ${esc(s.repository)}</div>
@@ -3840,18 +4242,21 @@ function renderPersonDrawer() {
           ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener" class="text-link">Original archive ↗</a>` : ""}
         </div>
       </div>
-    `).join("") : `<p style="color:var(--ink-3);">Living family member or linked via family group records.</p>`;
+    `).join("") : `<p style="color:var(--ink-3);">Living family member or linked via family group records.</p>`);
   } else if (state.personTab === "notes") {
     const noteParas = (p.notes || "").split(/\n\n+/).map((s) => s.trim()).filter(Boolean);
-    tabContent = noteParas.length
+    tabContent = backToProfileHtml + (noteParas.length
       ? `<div class="dossier-notes">${noteParas.map((para) => `<p>${esc(para)}</p>`).join("")}</div>`
-      : `<p style="color:var(--ink-3);margin-top:0;">No additional research notes recorded.</p>`;
+      : `<p style="color:var(--ink-3);margin-top:0;">No additional research notes recorded.</p>`);
   }
 
-  const relStrip = nearRels.length ? '<div class="person-rel-strip" aria-label="Move to relatives">'
-    + nearRels.map(({ r, role }) => '<button type="button" class="person-rel-chip" data-jump-person="' + r.id + '"><span class="prc-role">' + esc(role) + '</span><span class="prc-name">' + esc(shortNameOf(r)) + '</span></button>').join("")
+  // Family strip only on the main profile story view — not on Sources / Notes / All relatives.
+  const relStrip = (!isSubView && nearRels.length) ? '<section class="person-rel-block" aria-label="Close relatives"><div class="dossier-section-eyebrow">Family</div><div class="person-rel-strip">'
+    + nearRels.map(({ r, role }) => '<button type="button" class="person-rel-chip" data-jump-person="' + r.id + '">'
+      + personAvatarHtml(r, "avatar-xs")
+      + '<span class="prc-text"><span class="prc-role">' + esc(role) + '</span><span class="prc-name">' + esc(shortNameOf(r)) + '</span></span></button>').join("")
     + (children.length > 5 ? '<button type="button" class="person-rel-chip is-more" data-ptab="family">+' + (children.length - 5) + ' more</button>' : "")
-    + '</div>' : "";
+    + '</div></section>' : "";
 
   const moreMenu = '<details class="person-more"><summary>More</summary><div class="person-more-menu">'
     + (firstPlace ? '<button type="button" id="show-on-globe-btn">Show on Globe</button>' : "")
@@ -3862,28 +4267,57 @@ function renderPersonDrawer() {
     + ((p.notes || "").trim() ? '<button type="button" data-ptab="notes">Notes</button>' : "")
     + '</div></details>';
 
-  document.getElementById("person-drawer-content").innerHTML = `${heroPlateHtml}
-    <div class="person-head person-head-clean${heroSrc ? "" : " no-hero"}">
+  // Places live only in the facts block — never also in the header.
+  const headerMeta = p.living
+    ? [p.relationship, "Living"].filter(Boolean).join(" · ")
+    : (p.relationship || "");
+
+  let bodyHtml = tabContent;
+  if (relStrip) {
+    if (bodyHtml.includes('class="dossier-bio-block"')) {
+      bodyHtml = bodyHtml.replace(
+        /(<section class="dossier-bio-block">[\s\S]*?<\/section>)/,
+        "$1\n      " + relStrip
+      );
+    } else if (bodyHtml.includes('class="life-facts"')) {
+      bodyHtml = bodyHtml.replace(
+        /(<section class="life-facts"[\s\S]*?<\/section>)/,
+        "$1\n      " + relStrip
+      );
+    } else {
+      bodyHtml = relStrip + bodyHtml;
+    }
+  }
+
+  document.getElementById("person-drawer-content").innerHTML = `
+    <div class="person-head person-head-clean${faceImg ? " has-portrait" : " no-hero"}">
       <div class="person-head-actions">
         ${moreMenu}
         <button type="button" class="drawer-close person-close-btn" id="person-close" aria-label="Close">×</button>
       </div>
       <div class="person-identity">
-        ${avatarHtml}
+        ${headerPortraitHtml}
         <div class="person-identity-text">
           <div class="person-name-row"><h2 class="person-name">${esc(p.name)}</h2>${nickDisplay ? '<span class="person-nick-pill">“' + esc(nickDisplay) + '”</span>' : ""}</div>
-          <div class="person-rel">${esc(p.relationship)}${dates ? " · " + esc(dates) : ""}${firstPlace ? " · " + esc(firstPlace.shortName || firstPlace.name) : ""}</div>
+          <div class="person-rel">${esc(headerMeta)}</div>
         </div>
       </div>
-      ${relStrip}
     </div>
-    <div class="drawer-body dossier-story-first">${tabContent}</div>
+    <div class="drawer-body dossier-story-first">${bodyHtml}</div>
   `;
 
   document.getElementById("person-close")?.addEventListener("click", (e) => { e.stopPropagation(); closePerson(false); });
   bindVideoBlocks(document.getElementById("person-drawer-content"));
-  const hp = document.querySelector("[data-hero-source]");
-  if (hp && hp.dataset.heroSource) hp.addEventListener("click", () => openLightbox(hp.dataset.heroSource));
+  document.querySelectorAll("#person-drawer-content [data-bio-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const bio = btn.parentElement?.querySelector(".dossier-bio");
+      if (!bio) return;
+      const open = bio.classList.toggle("is-expanded");
+      bio.classList.toggle("is-collapsed", !open);
+      bio.textContent = open ? (bio.dataset.bioFull || bio.textContent) : (bio.dataset.bioShort || bio.textContent);
+      btn.textContent = open ? "Show less" : "Read more";
+    });
+  });
   document.getElementById("show-on-globe-btn")?.addEventListener("click", () => {
     closePerson(false);
     if (firstPlace) jumpToPlaceOnGlobe(firstPlace.id);
@@ -3911,8 +4345,9 @@ function renderPersonDrawer() {
   }));
   document.querySelectorAll("#person-drawer-content [data-jump-person]").forEach((b) => b.addEventListener("click", () => openPerson(b.dataset.jumpPerson, "story")));
   document.querySelectorAll("#person-drawer-content [data-open-source]").forEach((b) => b.addEventListener("click", () => openLightbox(b.dataset.openSource)));
+  document.querySelectorAll("#person-drawer-content [data-open-image]").forEach((b) => b.addEventListener("click", () => openImageLightbox(b.dataset.openImage, b.dataset.openTitle || "")));
   document.querySelectorAll("#person-drawer-content [data-open-story]").forEach((b) => b.addEventListener("click", () => openStoryReader(b.dataset.openStory)));
-  document.querySelectorAll("#person-drawer-content [data-focus-poplines]").forEach((b) => b.addEventListener("click", () => { closePersonDrawer(); focusPopLines(); }));
+  document.querySelectorAll("#person-drawer-content [data-focus-poplines]").forEach((b) => b.addEventListener("click", () => { closePerson(false); focusPopLines(); }));
 }
 
 
@@ -4127,9 +4562,11 @@ function renderSearchResults(q) {
       const nick = p.nickname ? "“" + p.nickname + "”" : "";
       const branch = getBranch(p.branch);
       const subBits = [nick, lifespan(p), branch.shortName || branch.name].filter(Boolean);
+      // Same avatar slot for every row — photo or branch-colored initials.
+      const lead = personAvatarHtml(p, "avatar-xs");
       return `
       <button class="search-item search-person" data-sp="${p.id}">
-        <span class="si-dot" style="background:${branch.color}"></span>
+        ${lead}
         <div class="si-body"><div class="si-title">${esc(p.name)}</div><div class="si-sub">${esc(subBits.join(" · "))}</div></div>
         <span class="si-go" aria-hidden="true">${onFan ? "◎" : "›"}</span>
       </button>`;
@@ -4385,29 +4822,28 @@ function updateTreeBackChip(forceShow) {
     && !isCenteredFan();
   chip.classList.toggle("visible", !!zoomed);
 }
-function centerHereButtonHtml(p, cls) {
+function centerHereButtonHtml(p, cls, quiet = false) {
   if (!p) return "";
   const hasAnc = (p.parents || []).some((x) => x && byId.people.has(x));
-  if (state.fanCenterId === p.id) return '<button class="' + cls + '" data-back-full>← Back to Full Family</button>';
-  return '<button class="' + cls + '" data-center-fan="' + esc(p.id) + '">' + (hasAnc ? "Explore Branch ↗" : "Center Fan Here") + '</button>';
+  const quietCls = quiet ? " peek-btn-quiet" : "";
+  if (state.fanCenterId === p.id) {
+    return '<button type="button" class="' + cls + quietCls + '" data-back-full>← Back to Full Family</button>';
+  }
+  return '<button type="button" class="' + cls + quietCls + '" data-center-fan="' + esc(p.id) + '">'
+    + (hasAnc ? "Explore Branch ↗" : "Center Fan Here") + '</button>';
 }
 
-// Smooth fly: frame the person's wedge, centered, in the upper portion of the phone screen.
+// Smooth fly: frame the person's wedge above the bottom peek card.
 function measureTreePeekCover() {
   const vw = window.innerWidth, vh = window.innerHeight;
-  const dock = document.getElementById("family-dock");
   const peek = document.getElementById("peek-card");
-  let cover = vw <= 700 ? 236 : 180;
-  if (dock && !dock.hidden) {
-    const dr = dock.getBoundingClientRect();
-    if (dr.top > 0 && dr.top < vh) cover = Math.max(cover, Math.ceil(vh - dr.top) + 10);
-  }
+  let cover = vw <= 700 ? 200 : 160;
   if (peek?.classList.contains("visible")) {
     const pr = peek.getBoundingClientRect();
     if (pr.top > 0 && pr.top < vh) cover = Math.max(cover, Math.ceil(vh - pr.top) + 12);
   } else {
-    // Peek is about to show — reserve typical peek height above the dock.
-    cover = Math.max(cover, (vw <= 700 ? 292 : 220));
+    // Peek is about to show at the bottom — reserve typical peek height + safe margin.
+    cover = Math.max(cover, (vw <= 700 ? 220 : 180));
   }
   return cover;
 }
@@ -4469,7 +4905,7 @@ function flyToPersonWedge(personId, dur = 680) {
   const anchorY = topPad + openH * 0.26;
   updateTreeBackChip(true);
   setActiveEraPill("");
-  animateTreeTo(vw / 2 - focusX * target, anchorY - focusY * target, target, dur);
+  animateTreeTo(vw / 2 - focusX * target, anchorY - focusY * target, target, Math.min(dur, 480));
   return true;
 }
 
@@ -4480,27 +4916,54 @@ function showPeekCard(personId) {
   if (!card) {
     card = document.createElement("div");
     card.id = "peek-card";
-    card.className = "peek-card";
+    card.className = "peek-card is-tappable";
     card.setAttribute("role", "dialog");
-    card.setAttribute("aria-label", "Selected ancestor");
     document.body.appendChild(card);
+  } else {
+    // Drop prior listeners so selecting person A then B doesn't open A.
+    if (card._peekAbort) card._peekAbort.abort();
+    card.classList.add("is-tappable");
   }
+  const ac = new AbortController();
+  card._peekAbort = ac;
+  const sig = { signal: ac.signal };
+
   state.peekPersonId = personId;
   const b = getBranch(p.branch);
   const dates = lifespan(p);
   const path = lineageLabelPath(personId);
-  card.innerHTML = '<button class="peek-close" aria-label="Clear highlight">×</button>'
-    + '<div class="peek-main">' + personAvatarHtml(p, "avatar-sm")
-    + '<div class="peek-text"><div class="peek-badge"><span class="fan-legend-dot" style="background:' + b.color + '"></span>' + esc(relationshipBadge(personId)) + '</div>'
+  const face = personFaceImage(p);
+  const mikeCrop = p.id === "p-mike-wagner" && face ? " avatar-crop-mike" : "";
+  const portraitHtml = face
+    ? '<div class="peek-portrait has-photo' + mikeCrop + '"><img src="' + esc(face) + '" alt="' + esc(p.name) + '" loading="lazy" decoding="async" /></div>'
+    : personAvatarHtml(p, "avatar-lg");
+  card.setAttribute("aria-label", p.name + " — tap to open profile");
+  card.tabIndex = 0;
+  card.innerHTML = '<button type="button" class="peek-close" aria-label="Clear highlight">×</button>'
+    + '<div class="peek-main">' + portraitHtml
+    + '<div class="peek-text">'
     + '<div class="peek-name">' + esc(p.name) + '</div>'
     + '<div class="peek-sub">' + esc([dates, p.relationship].filter(Boolean).join(" · ")) + '</div></div></div>'
     + (path.length > 1 ? '<div class="peek-path">' + path.map((l, i) => '<span' + (i === path.length - 1 ? ' class="last"' : '') + '>' + esc(l) + '</span>').join('<i>→</i>') + '</div>' : '')
-    + '<div class="peek-actions"><button class="peek-btn peek-btn-primary" data-peek-dossier>Open Dossier</button>' + centerHereButtonHtml(p, "peek-btn") + '</div>';
+    + '<div class="peek-actions">' + centerHereButtonHtml(p, "peek-btn", true) + '</div>';
   card.classList.add("visible");
-  card.querySelector(".peek-close").addEventListener("click", () => { hidePeekCard(true); });
-  card.querySelector("[data-peek-dossier]").addEventListener("click", () => { hidePeekCard(false); openPerson(personId, "story"); });
-  card.querySelector("[data-center-fan]")?.addEventListener("click", () => centerFanHere(personId));
-  card.querySelector("[data-back-full]")?.addEventListener("click", () => { hidePeekCard(false); backToFullFamily(); });
+  const openProfile = () => { hidePeekCard(false); openPerson(personId, "story"); };
+  card.querySelector(".peek-close").addEventListener("click", (e) => { e.stopPropagation(); hidePeekCard(true); }, sig);
+  // Entire card opens profile except close and Explore Branch / Back.
+  card.addEventListener("click", (e) => {
+    if (e.target.closest(".peek-close, [data-center-fan], [data-back-full]")) return;
+    openProfile();
+  }, sig);
+  card.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); hidePeekCard(true); return; }
+    if ((e.key === "Enter" || e.key === " ") && !e.target.closest("button")) {
+      e.preventDefault();
+      openProfile();
+    }
+  }, sig);
+  card.querySelector("[data-center-fan]")?.addEventListener("click", (e) => { e.stopPropagation(); centerFanHere(personId); }, sig);
+  card.querySelector("[data-back-full]")?.addEventListener("click", (e) => { e.stopPropagation(); hidePeekCard(false); backToFullFamily(); }, sig);
+  try { card.focus({ preventScroll: true }); } catch (_) {}
 }
 function hidePeekCard(clearHighlight = true) {
   const card = document.getElementById("peek-card");
@@ -4732,7 +5195,10 @@ function renderChronicleView() {
     const peopleChips = (it.people || []).slice(0, 6).map((pid) => {
       const p = byId.people.get(pid);
       if (!p) return "";
-      return '<button class="person-chip" data-open-person="' + p.id + '">' + esc(p.name) + '</button>';
+      const face = personFaceImage(p);
+      return '<button class="person-chip" data-open-person="' + p.id + '">'
+        + (face ? '<img class="person-chip-face" src="' + esc(face) + '" alt="" loading="lazy" decoding="async" />' : "")
+        + esc(p.name) + '</button>';
     }).join("");
     const extra = Math.max(0, (it.people || []).length - 6);
     const extraHtml = extra ? '<span class="chr-more-pill">+' + extra + ' more</span>' : "";
@@ -4760,6 +5226,13 @@ function renderChronicleView() {
       else if (eraLabel && (eraHasDate || eraHasYear)) {
         eraMeta = eraLabel.replace(dateLabel, "").replace(String(it.year || ""), "").replace(/[,·\-–—]+\s*$/g, "").replace(/^\s*[,·\-–—]+\s*/, "").trim();
       }
+      const storyFaces = (it.people || []).map((pid) => byId.people.get(pid)).filter(Boolean)
+        .map((p) => ({ p, face: personFaceImage(p) })).filter((x) => x.face).slice(0, 3);
+      const faceRow = storyFaces.length
+        ? '<div class="chr-story-faces" aria-hidden="true">' + storyFaces.map(({ p, face }) =>
+            '<img class="chr-story-face" src="' + esc(face) + '" alt="" loading="lazy" decoding="async" title="' + esc(p.name) + '" />'
+          ).join("") + '</div>'
+        : "";
       return [
         '<article class="chr-story-card" data-chronicle-id="' + esc(it.id) + '" style="--chr-accent:' + b.color + '">',
         mediaHtml,
@@ -4770,6 +5243,7 @@ function renderChronicleView() {
         '  </div>',
         '  <h3 class="chr-story-title is-clickable" data-open-story="' + esc(it.id) + '">' + esc(it.title) + '</h3>',
         '  <p class="chr-story-prose">' + esc(prose) + '</p>',
+        faceRow,
         '  <div class="chr-story-actions-row"><button class="chr-read-btn" data-open-story="' + esc(it.id) + '" type="button">Read →</button></div>',
         '</div></article>'
       ].join("");
@@ -5234,7 +5708,12 @@ function renderStoryReader() {
     : '<div class="sr-hero-svg">' + storyThemeSvg(theme, b.color, yearStamp, st.eraLabel || st.dateLabel) + '<button class="drawer-close on-hero" id="sr-close" aria-label="Close">×</button></div>';
   const paras = String(st.body || st.summary || "").split(/\n\n+/).map((s) => s.trim()).filter(Boolean);
   const peopleChips = (st.people || []).map((pid) => byId.people.get(pid)).filter(Boolean)
-    .map((p) => '<button class="dossier-chip" data-sr-person="' + p.id + '">' + esc(p.name) + (p.nickname ? ' <span class="chip-nick">“' + esc(p.nickname) + '”</span>' : "") + '</button>').join("");
+    .map((p) => {
+      const face = personFaceImage(p);
+      return '<button class="dossier-chip" data-sr-person="' + p.id + '">'
+        + (face ? '<img class="person-chip-face" src="' + esc(face) + '" alt="" loading="lazy" decoding="async" />' : "")
+        + esc(p.name) + (p.nickname ? ' <span class="chip-nick">“' + esc(p.nickname) + '”</span>' : "") + '</button>';
+    }).join("");
   const dateLabel = String(st.dateLabel || "").trim();
   const eraLabel = String(st.eraLabel || "").trim();
   const eraHasDate = !!(dateLabel && eraLabel && eraLabel.toLowerCase().includes(dateLabel.toLowerCase()));
