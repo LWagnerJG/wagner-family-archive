@@ -218,11 +218,11 @@ body.gallery-v41.gallery-on-wheel .chrome-tc { display: none !important; }
 
 body.gallery-v41 .tree-viewport,
 body.gallery-v41 .fan-canvas-viewport {
-  background: #fbfaf7 !important;
+  background: #fffcf8 !important;
   background-image:
-    linear-gradient(#ebe8e2 1px, transparent 1px),
-    linear-gradient(90deg, #ebe8e2 1px, transparent 1px) !important;
-  background-size: 28px 28px !important;
+    linear-gradient(#faf7f2 1px, transparent 1px),
+    linear-gradient(90deg, #faf7f2 1px, transparent 1px) !important;
+  background-size: 32px 32px !important;
 }
 body.gallery-v41 .fan-legend-corner {
   background: transparent !important;

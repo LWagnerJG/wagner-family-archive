@@ -1,5 +1,5 @@
 // Wagner Family Archive — Interactive Archival Web App (v14)
-import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=53";
+import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=56";
 import { ILLUSTRATED_STORIES } from "./stories.js?v=46";
 
 const state = {
@@ -641,62 +641,93 @@ function normalizeAdditionalImage(item) {
   return null;
 }
 
+/** Explicit curated face photos only — verified by eye. Never invent faces. */
+const CURATED_FACE_BY_PERSON = {
+  "p-jennifer-haas": "/artifacts/parents/jennifer-wagner-inspirivity-2018.jpg",
+  // bifma crops cleaner on the face than the wide DCFP office shot
+  "p-mike-wagner": "/artifacts/parents/mike-wagner-bifma.jpg",
+  "p-willie-haas": "/artifacts/portraits/charles-willie-haas-obit.jpg",
+  "p-marilyn-haas": "/artifacts/portraits/marilyn-rose-haas-gutgsell-vinson-obit.jpg",
+  "p-patricia-haas": "/artifacts/portraits/patricia-v-haas-obit-portrait.jpg",
+  "p-john-g-wibbels": "/artifacts/portraits/john-george-wibbels-memorial-portrait-findagrave.jpg",
+  "p-mary-ann-jerger": "/artifacts/portraits/mary-ann-jerger-haas-portrait-findagrave.jpg",
+  "p-glen-brock-brittain": "/artifacts/portraits/glen-brock-brittain-obit.jpg",
+  "p-betty-nadine-boger": "/artifacts/portraits/betty-nadine-brittain-obit.jpg",
+  "p-charles-january": "/artifacts/portraits/charles-haston-january-portrait-findagrave.jpg",
+  "p-lois-hale": "/assets/brynna-paternal/lois-bernice-pollard-hale-portrait.jpg",
+  "p-darla-ann-pavey-higginbotham": "/assets/brynna-maternal/fg-188196036-darla-ann-higginbotham.jpg",
+  "p-frances-wagner-bauer": "/assets/steve-mom/frances-m-bauer-wagner.jpg",
+};
+
+const CURATED_FACE_URLS = new Set(Object.values(CURATED_FACE_BY_PERSON));
+
 function isGraveOrMarkerImage(url, kind = "", sourceType = "") {
   const u = String(url || "").toLowerCase();
   const k = String(kind || "").toLowerCase();
   const t = String(sourceType || "").toLowerCase();
+  if (CURATED_FACE_URLS.has(String(url || ""))) return false;
   if (k === "gravestone" || k === "grave" || k === "marker" || k === "headstone") return true;
-  if (/grave|gravestone|headstone|tombstone|memorial-marker|cemetery-marker/.test(k)) return true;
+  if (/gravestone|headstone|tombstone|grave-marker|memorial-marker/.test(k)) return true;
   if (/burial|gravestone|headstone/.test(t)) return true;
-  // Path heuristics — do not treat the word "portrait" alone as a face (Find-a-Grave memorials often use it).
-  if (/\/(grave|gravestone|headstone|tombstone|marker)[-_/]/.test(u)) return true;
-  if (/-(grave|gravestone|headstone|tomb|memorial)[-_.]/.test(u)) return true;
-  if (/findagrave|find-a-grave|cemetery/.test(u) && /memorial|stone|marker|grave/.test(u)) return true;
+  if (/gravestone|grave-marker|headstone|tombstone/.test(u)) return true;
+  // Most Find-a-Grave fg-* assets in this archive are stones; curated faces are allowlisted above.
+  if (/\/fg-\d+/.test(u) && !CURATED_FACE_URLS.has(String(url || ""))) return true;
+  if (/\/nate-tree\/assets\/records\/(pocket_|census|draft|baptism|b\d+)/.test(u)) return true;
+  if (/census|draft-card|certificate|passenger|courthouse|deed|index-card|pocket_/.test(u)) return true;
   return false;
 }
 
-/** Prefer a real face photo. Never invent faces; graves/markers return null for avatar surfaces. */
+/** Avatar/face surface: curated list only. */
 function personFaceImage(p) {
   if (!p) return null;
-  const primary = p.portrait || p.photo || "";
-  if (primary && !isGraveOrMarkerImage(primary)) return primary;
-  const extras = Array.isArray(p.additionalImages) ? p.additionalImages : [];
-  for (const raw of extras) {
-    const item = normalizeAdditionalImage(raw);
-    if (!item?.image) continue;
-    if (item.kind === "photo" && !isGraveOrMarkerImage(item.image, item.kind)) return item.image;
-    if (!isGraveOrMarkerImage(item.image, item.kind)) {
-      // Prefer clear face-ish filenames; skip obvious document scans.
-      const u = item.image.toLowerCase();
-      if (/census|draft|certificate|record|obit-page|newspaper|clipping|courthouse|deed|passenger/.test(u)) continue;
-      return item.image;
-    }
-  }
-  return null;
+  return CURATED_FACE_BY_PERSON[p.id] || null;
 }
 
 function personAvatarHtml(p, sizeClass = "", { faceOnly = true } = {}) {
   const b = getBranch(p.branch);
   const img = faceOnly ? personFaceImage(p) : (personFaceImage(p) || p.portrait || p.photo || "");
-  const cls = "person-avatar" + (sizeClass ? " " + sizeClass : "") + (img ? " has-photo" : "");
+  const cropClass = p.id === "p-mike-wagner" && img ? " avatar-crop-mike" : "";
+  const cls = "person-avatar" + (sizeClass ? " " + sizeClass : "") + cropClass + (img ? " has-photo" : "");
   if (img) {
     return `<div class="${cls}" data-init="${esc(initials(p.name))}" data-bg="${b.softColor}" data-ink="${b.inkColor}"><img src="${esc(img)}" alt="${esc(p.name)}" loading="lazy" decoding="async" onerror="var w=this.parentElement;if(w){w.classList.remove('has-photo');w.style.background=w.dataset.bg;w.style.color=w.dataset.ink;w.textContent=w.dataset.init;}" /></div>`;
   }
   return `<div class="${cls}" style="background:${b.softColor};color:${b.inkColor};">${esc(initials(p.name))}</div>`;
 }
 
-function personExtraPhotosHtml(p) {
+function personExtraPhotosHtml(p, excludeUrl = "") {
   const extras = Array.isArray(p?.additionalImages) ? p.additionalImages : [];
   const items = extras.map(normalizeAdditionalImage).filter((x) => x?.image);
-  if (!items.length) return "";
-  // Keep faces forward; still allow archival extras (including markers) in the gallery strip.
-  const faces = items.filter((x) => !isGraveOrMarkerImage(x.image, x.kind));
-  const rest = items.filter((x) => isGraveOrMarkerImage(x.image, x.kind));
-  const ordered = faces.concat(rest).slice(0, 8);
-  if (!ordered.length) return "";
+  const face = personFaceImage(p);
+  const primary = face || p.portrait || p.photo || "";
+  const seen = new Set();
+  if (excludeUrl) seen.add(excludeUrl);
+  if (primary && primary !== excludeUrl) {
+    // Include the person's portrait/photo in the strip only when it isn't already the hero.
+  }
+  const ordered = [];
+  const pushUnique = (imgObj, preferFront = false) => {
+    if (!imgObj?.image || seen.has(imgObj.image) || imgObj.image === excludeUrl) return;
+    seen.add(imgObj.image);
+    if (preferFront) ordered.unshift(imgObj);
+    else ordered.push(imgObj);
+  };
+  // Faces first, then archival (stones, records).
+  if (primary && primary !== excludeUrl) {
+    pushUnique({ image: primary, caption: "", kind: face ? "photo" : "" }, true);
+  }
+  items.forEach((item) => {
+    if (!isGraveOrMarkerImage(item.image, item.kind) && CURATED_FACE_URLS.has(item.image)) pushUnique(item, true);
+  });
+  items.forEach((item) => pushUnique(item, false));
+  // Also surface a couple of own linked source images as archival plates.
+  (p.sources || []).map((id) => byId.sources.get(id)).filter((s) => s && s.image).slice(0, 4).forEach((s) => {
+    pushUnique({ image: s.image, caption: s.title || "", kind: s.type || "" }, false);
+  });
+  const final = ordered.slice(0, 10);
+  if (!final.length) return "";
   return '<section class="dossier-photos-wrap"><div class="dossier-section-eyebrow">Photos</div>'
     + '<div class="person-extra-photos">'
-    + ordered.map((imgObj) => {
+    + final.map((imgObj) => {
       const srcMatch = state.data.sources.find((s) => s.image === imgObj.image);
       const openAttr = srcMatch ? ' data-open-source="' + esc(srcMatch.id) + '"' : "";
       return '<button type="button" class="place-photo-thumb"' + openAttr + '>'
@@ -708,7 +739,7 @@ function personExtraPhotosHtml(p) {
 }
 
 async function init() {
-  const res = await fetch("/data/archive.json?v=53");
+  const res = await fetch("/data/archive.json?v=56");
   state.data = await res.json();
 
   state.data.branches.forEach((b) => byId.branches.set(b.id, b));
@@ -1543,13 +1574,15 @@ function buildFanScene() {
     const ranges = occupied.get(g) || [];
     for (const [f0, f1] of ranges) {
       if (f1 - f0 < 0.05) continue;
-      const padF = Math.min(0.004 * totalSpan, (f1 - f0) * 0.05);
+      // Don't outline nearly-full circles — they read as the thick outer rings.
+      if ((f1 - f0) > totalSpan * 0.92 && g > 6) continue;
+      const padF = Math.min(0.003 * totalSpan, (f1 - f0) * 0.03);
       bgRings.push({
         r,
         a0Rad: ((f0 - padF) * Math.PI) / 180,
         a1Rad: ((f1 + padF) * Math.PI) / 180,
-        stroke: isMajor ? "rgba(138,106,54,0.42)" : "rgba(140,122,92,0.24)",
-        sw: isMajor ? 1.15 : 0.7
+        stroke: isMajor ? "rgba(138,106,54,0.28)" : "rgba(140,122,92,0.14)",
+        sw: isMajor ? 0.9 : 0.55
       });
     }
     if (milestones.has(g) && ranges.length) {
@@ -1609,8 +1642,9 @@ function buildFanScene() {
   for (let g = 1; g <= maxGen; g++) {
     const items = (byId.byGen.get(g) || []).slice().sort((a, b) => a.frac - b.frac);
     if (!items.length) continue;
-    const baseR0 = radii[g - 1] + (g <= 6 ? 1.8 : 1.1);
-    const r1 = radii[g] - (g <= 6 ? 1.8 : 1.1);
+    // Keep a slim separator between gens — thick radial gaps read as the "ring" glitch.
+    const baseR0 = radii[g - 1] + (g <= 6 ? 1.05 : 0.65);
+    const r1 = radii[g] - (g <= 6 ? 1.05 : 0.65);
     const genList = [];
 
     for (const it of items) {
@@ -1628,10 +1662,16 @@ function buildFanScene() {
         popBannerSpan[it.popBranch] = cur ? [Math.min(cur[0], rawA0), Math.max(cur[1], rawA1)] : [rawA0, rawA1];
       }
       const spanDeg = rawA1 - rawA0;
-      // Slightly clearer gaps between wedges without changing the 360° layout.
-      const padDeg = Math.min(0.16, Math.max(0.04, spanDeg * 0.055));
-      const a0Deg = rawA0 + padDeg;
-      const a1Deg = rawA1 - padDeg;
+      if (!(spanDeg > 0)) continue;
+      // Never expand or invert: padding must stay well below half the span.
+      // (A forced minimum span used to widen tiny outer wedges until they overlapped into solid rings.)
+      const padDeg = spanDeg < 0.45 ? 0 : Math.min(0.08, spanDeg * 0.03, spanDeg * 0.18);
+      let a0Deg = rawA0 + padDeg;
+      let a1Deg = rawA1 - padDeg;
+      if (a1Deg <= a0Deg) {
+        a0Deg = rawA0;
+        a1Deg = rawA1;
+      }
       const a0Rad = (a0Deg * Math.PI) / 180;
       const a1Rad = (a1Deg * Math.PI) / 180;
       const aMidDeg = (rawA0 + rawA1) / 2;
@@ -1647,7 +1687,8 @@ function buildFanScene() {
       const fill = popMeta
         ? (g >= 5 ? popMeta.outerFill : popMeta.fill)
         : ((g >= 5 && b.outerColor) ? b.outerColor : b.color);
-      const strokeWidth = g <= 6 ? 1.1 : 0.75;
+      // Skip edge strokes on hairline wedges — stroking them stacks into dark concentric rings.
+      const strokeWidth = arcPx < 1.2 ? 0 : g <= 6 ? 0.95 : g <= 12 ? 0.55 : 0.35;
 
       let dates = lifespan(person);
       if (person.nickname) {
@@ -1678,17 +1719,22 @@ function buildFanScene() {
       let displayName = (first && sur) ? (first + " " + sur) : (person.name || sur || first);
       if (person.id === "p-glenda-wagner") displayName = "Glenda Wagner";
       if (person.id === "p-sallady-mother") displayName = "Margaret Sallady";
-      if (displayName.length > 22) {
-        displayName = (person.name || displayName).replace(/,\s*\d.*$/, "").slice(0, 22);
+      // Fit the label to the wedge: prefer first+surname, then first, then a short clip.
+      const charBudget = g <= 4 ? 3.35 : g <= 8 ? 2.85 : 2.45;
+      const maxChars = Math.max(4, Math.floor(availW / charBudget));
+      if (displayName.length > maxChars) {
+        if (first && first.length <= maxChars) displayName = first;
+        else if (sur && sur.length <= maxChars && sur.length >= 3) displayName = sur;
+        else displayName = displayName.slice(0, Math.max(4, maxChars - 1)).replace(/\s+\S*$/, "") || displayName.slice(0, maxChars);
       }
 
-      const maxFsForHeight = g <= 2 ? 16 : g <= 4 ? 13 : Math.min(10.5, availH * 0.36);
-      const maxFsForWidth = availW / Math.max(5.5, displayName.length * 0.56);
+      const maxFsForHeight = g <= 2 ? 16 : g <= 4 ? 13 : Math.min(10.5, availH * 0.4);
+      const maxFsForWidth = availW / Math.max(4.4, displayName.length * 0.5);
       const crossThick = isTangential ? ringThick : arcPx;
       const alongLen = isTangential ? arcPx : ringThick;
       const baseFont = Math.min(maxFsForHeight, maxFsForWidth);
-      const fitFont = Math.min(baseFont, crossThick * 0.62, (alongLen * 0.88) / Math.max(3, displayName.length * 0.5));
-      const nameFs = Math.max(Math.min(0.8, crossThick * 0.62), fitFont);
+      const fitFont = Math.min(baseFont, crossThick * 0.68, (alongLen * 0.92) / Math.max(3, displayName.length * 0.46));
+      const nameFs = Math.max(Math.min(0.9, crossThick * 0.66), fitFont);
       const dateFs = Math.min(Math.max(1.1, nameFs * 0.72), nameFs * 0.8);
       const placeFs = Math.min(Math.max(0.9, nameFs * 0.56), nameFs * 0.66);
 
@@ -1793,8 +1839,8 @@ function setupFanCanvasSize() {
   const canvas = document.getElementById("fan-canvas");
   const vp = document.getElementById("tree-viewport");
   if (!canvas || !vp) return false;
-  // Cap at 3 on phones so Retina stays sharp without ballooning memory.
-  const dpr = Math.min(window.devicePixelRatio || 1, window.innerWidth <= 700 ? 3 : 2);
+  // Keep DPR at 2 — sharper than 1 without the cost of full Retina 3× paints on phones.
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cssW = Math.max(1, vp.clientWidth || window.innerWidth);
   const cssH = Math.max(1, vp.clientHeight || window.innerHeight);
   const targetW = Math.round(cssW * dpr);
@@ -1934,11 +1980,11 @@ function renderFanCanvas() {
     let alphaMul = 1;
     if (w.dimmed) alphaMul = 0.14;
     else if (hasLineage && !onPath) alphaMul = 0.36;
-    // Fade deep outer rings at the default fit; restore as the user zooms in.
-    if (!onPath && !isTarget && !isHovered && w.gen > 8) {
+    // Soften deep outer rings at the default fit, but keep them visible (every gen still paints).
+    if (!onPath && !isTarget && !isHovered && w.gen > 10) {
       const fit = state.fitScale || 0.3;
-      const zoomBoost = Math.min(1, Math.max(0, (s / fit - 1.05) / 2.4));
-      const fade = Math.max(0.16, 1 - (w.gen - 8) * 0.085);
+      const zoomBoost = Math.min(1, Math.max(0, (s / fit - 1.05) / 2.2));
+      const fade = Math.max(0.28, 1 - (w.gen - 10) * 0.055);
       alphaMul *= fade + (1 - fade) * zoomBoost;
     }
 
@@ -1977,10 +2023,12 @@ function renderFanCanvas() {
       }
     }
 
-    if (!w.isCompiledOuter && !w.isThinBridgeWedge) {
+    if (!w.isCompiledOuter && !w.isThinBridgeWedge && w.strokeWidth > 0) {
       ctx.globalAlpha = alphaMul;
       ctx.strokeStyle = "#f7f2e8";
       ctx.lineWidth = w.strokeWidth / s;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "butt";
       ctx.stroke(w.path2D);
     }
 
@@ -1998,11 +2046,11 @@ function renderFanCanvas() {
     const forceLabel = onPath || isTarget || isHovered;
     const mobileQuiet = window.innerWidth < 700 && w.gen > 5 && !forceLabel;
     const closeGen = w.gen <= 4 || forceLabel;
-    // Slightly gentler thresholds so names fade in earlier instead of popping late.
-    const crossNeed = closeGen ? 4.5 : mobileQuiet ? 9 : 6;
-    const alongNeed = closeGen ? 7 : mobileQuiet ? 14 : 10;
-    const swNeed = closeGen ? 12 : mobileQuiet ? 28 : 18;
-    const nfsNeed = closeGen ? 3.4 : mobileQuiet ? 5.6 : 4.6;
+    // Gentler thresholds so names fade in earlier and stay readable in their wedges.
+    const crossNeed = closeGen ? 4.0 : mobileQuiet ? 8 : 5.5;
+    const alongNeed = closeGen ? 6.5 : mobileQuiet ? 12 : 9;
+    const swNeed = closeGen ? 11 : mobileQuiet ? 24 : 16;
+    const nfsNeed = closeGen ? 3.1 : mobileQuiet ? 5.0 : 4.2;
     if (forceLabel || (w.gen <= 3 && nfs >= 3.0) || (scrCross >= crossNeed && scrAlong >= alongNeed && sw >= swNeed && sh >= 6.5 && nfs >= nfsNeed)) {
       labelQueue.push({ w, alphaMul: forceLabel ? Math.max(alphaMul, 0.9) : alphaMul, sw, sh, nfs, forceLabel });
     }
@@ -2418,10 +2466,14 @@ function animateTreeTo(targetTx, targetTy, targetScale, dur = 320) {
   fanAnimActive = true; // v18: GPU preview during eased fly-to, crisp commit at the end
   const s0 = state.scale, x0 = state.tx, y0 = state.ty;
   const s1 = Math.max(MIN_TREE_SCALE, Math.min(MAX_TREE_SCALE, targetScale));
+  // Slightly longer zooms feel smoother on phones; keep short hops snappy.
+  const dist = Math.hypot(targetTx - x0, targetTy - y0) + Math.abs(Math.log((s1 + 0.01) / (s0 + 0.01))) * 180;
+  const useDur = Math.max(dur, Math.min(720, dur + dist * 0.18));
   const t0 = performance.now();
   function step(now) {
-    const u = Math.min(1, (now - t0) / dur);
-    const ease = 1 - Math.pow(1 - u, 3);
+    const u = Math.min(1, (now - t0) / useDur);
+    // Ease-in-out cubic — soft start/stop for zoom transitions.
+    const ease = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
     state.scale = s0 + (s1 - s0) * ease;
     state.tx = x0 + (targetTx - x0) * ease;
     state.ty = y0 + (targetTy - y0) * ease;
@@ -2871,17 +2923,21 @@ function startTreeInertia() {
     state.ty += vy * dt;
     const decay = Math.pow(0.90, dt); // slightly snappier damping
     vx *= decay; vy *= decay;
-    // Soft rubber-band so a fling cannot throw the hub fully off-screen.
+    // Only soft-clamp overall tree bounds — do NOT pull toward the hub while zoomed into a branch.
     const vw = window.innerWidth, vh = window.innerHeight;
     const sc = state.fanScene;
-    if (sc) {
-      const hx = state.tx + sc.cx * state.scale;
-      const hy = state.ty + sc.cy * state.scale;
-      const marginX = vw * 0.18, marginY = vh * 0.16;
-      if (hx < marginX) { state.tx += (marginX - hx) * 0.12; vx *= 0.82; }
-      else if (hx > vw - marginX) { state.tx -= (hx - (vw - marginX)) * 0.12; vx *= 0.82; }
-      if (hy < marginY) { state.ty += (marginY - hy) * 0.12; vy *= 0.82; }
-      else if (hy > vh - marginY) { state.ty -= (hy - (vh - marginY)) * 0.12; vy *= 0.82; }
+    if (sc && sc.fullBBox) {
+      const bb = sc.fullBBox;
+      const s = state.scale;
+      const minX = state.tx + bb.x * s;
+      const maxX = state.tx + (bb.x + bb.width) * s;
+      const minY = state.ty + bb.y * s;
+      const maxY = state.ty + (bb.y + bb.height) * s;
+      const pad = 48;
+      if (maxX < pad) { state.tx += (pad - maxX) * 0.18; vx *= 0.7; }
+      else if (minX > vw - pad) { state.tx -= (minX - (vw - pad)) * 0.18; vx *= 0.7; }
+      if (maxY < pad) { state.ty += (pad - maxY) * 0.18; vy *= 0.7; }
+      else if (minY > vh - pad) { state.ty -= (minY - (vh - pad)) * 0.18; vy *= 0.7; }
     }
     applyTreeTransform();
     if (Math.hypot(vx, vy) > 0.15) treeVel.raf = requestAnimationFrame(step);
@@ -3100,7 +3156,8 @@ function previewFanView(fanSvg, vp) {
 function applyTreeTransform(forceCommit = false) {
   sanitizeTreeState();
   if (state.treeLayout === "fan" && state.fanScene) {
-    if (forceCommit || fanGestureActive || fanAnimActive || treeVel.raf) paintFanNow();
+    // Always coalesce to one paint per frame — sync full redraws on every input lag phones.
+    if (forceCommit) paintFanNow();
     else requestFanRender();
   } else {
     const layer = document.getElementById("tree-canvas-layer");
@@ -3863,7 +3920,7 @@ function bindVideoBlocks(root) {
 }
 
 function findHeroSourceForPerson(p) {
-  // Prefer a real face; otherwise the person's own portrait/photo (marker OK as archival plate).
+  // Prefer a curated face, then the person's portrait/photo field, then own linked sources.
   const face = personFaceImage(p);
   const img = face || p.portrait || p.photo;
   if (img) {
@@ -3871,7 +3928,6 @@ function findHeroSourceForPerson(p) {
     if (own) return own;
     return { id: (p.sources || [])[0] || "", image: img, title: p.fullName || p.name };
   }
-  // Own additional images only — never borrow an unrelated source plate as a "portrait".
   const extras = Array.isArray(p.additionalImages) ? p.additionalImages : [];
   for (const raw of extras) {
     const item = normalizeAdditionalImage(raw);
@@ -3880,7 +3936,11 @@ function findHeroSourceForPerson(p) {
     if (own) return own;
     return { id: (p.sources || [])[0] || "", image: item.image, title: item.caption || p.fullName || p.name };
   }
-  return null;
+  // Restore previous behavior: a person's own linked source image as archival hero.
+  const direct = (p.sources || []).map((id) => byId.sources.get(id)).filter((s) => s && s.image);
+  if (direct.length) return direct[0];
+  const rev = state.data.sources.find((s) => s.image && (s.people || []).includes(p.id));
+  return rev || null;
 }
 
 function renderPersonDrawer() {
@@ -3895,7 +3955,20 @@ function renderPersonDrawer() {
     + '</div>'
   ) : "";
   const firstPlace = (p.places || []).map((id) => byId.places.get(id)).find(Boolean);
-  const avatarHtml = personAvatarHtml(p, personFaceImage(p) ? "avatar-lg" : "");
+  const faceImg = personFaceImage(p);
+  const heroImg = heroSrc?.image || "";
+  // Don't show the same photo twice: if hero already uses the face, keep a compact initials/avatar-only header mark.
+  const showHeaderFace = !!(faceImg && faceImg !== heroImg);
+  const avatarHtml = showHeaderFace
+    ? personAvatarHtml(p, "avatar-lg")
+    : personAvatarHtml(p, faceImg ? "avatar-sm" : "");
+  // When hero already shows the face, render initials in the header instead of a duplicate.
+  const headerAvatarHtml = (faceImg && faceImg === heroImg)
+    ? (() => {
+        const b = getBranch(p.branch);
+        return `<div class="person-avatar avatar-lg" style="background:${b.softColor};color:${b.inkColor};">${esc(initials(p.name))}</div>`;
+      })()
+    : avatarHtml;
   const nickRaw = p.nickname ? String(p.nickname).trim() : "";
   const nameAlreadyHasNick = !!(nickRaw && new RegExp("[\"“']" + nickRaw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[\"”']", "i").test(String(p.name || "")));
   const nickDisplay = nickRaw && !nameAlreadyHasNick ? nickRaw : "";
@@ -3914,7 +3987,7 @@ function renderPersonDrawer() {
     const linkedPlaces = (p.places || []).map((id) => byId.places.get(id)).filter(Boolean);
     const linkedStories = (state.data.stories || []).filter((st) => (st.people || []).includes(p.id));
     const srcCount = (p.sources || []).length;
-    const photosHtml = personExtraPhotosHtml(p);
+    const photosHtml = personExtraPhotosHtml(p, heroImg);
     const storiesHtml = linkedStories.length ? '<section class="dossier-stories-wrap"><div class="dossier-section-eyebrow">Stories</div>'
       + linkedStories.map((st) => {
         const sb = getBranch(st.branch);
@@ -4001,7 +4074,7 @@ function renderPersonDrawer() {
         <button type="button" class="drawer-close person-close-btn" id="person-close" aria-label="Close">×</button>
       </div>
       <div class="person-identity">
-        ${avatarHtml}
+        ${headerAvatarHtml}
         <div class="person-identity-text">
           <div class="person-name-row"><h2 class="person-name">${esc(p.name)}</h2>${nickDisplay ? '<span class="person-nick-pill">“' + esc(nickDisplay) + '”</span>' : ""}</div>
           <div class="person-rel">${esc(p.relationship)}${dates ? " · " + esc(dates) : ""}${firstPlace ? " · " + esc(firstPlace.shortName || firstPlace.name) : ""}</div>
@@ -4620,49 +4693,54 @@ function showPeekCard(personId) {
   if (!card) {
     card = document.createElement("div");
     card.id = "peek-card";
-    card.className = "peek-card";
+    card.className = "peek-card is-tappable";
     card.setAttribute("role", "dialog");
     document.body.appendChild(card);
+  } else {
+    // Drop prior listeners so selecting person A then B doesn't open A.
+    if (card._peekAbort) card._peekAbort.abort();
+    card.classList.add("is-tappable");
   }
+  const ac = new AbortController();
+  card._peekAbort = ac;
+  const sig = { signal: ac.signal };
+
   state.peekPersonId = personId;
   const b = getBranch(p.branch);
   const dates = lifespan(p);
   const path = lineageLabelPath(personId);
   const face = personFaceImage(p);
+  const mikeCrop = p.id === "p-mike-wagner" && face ? " avatar-crop-mike" : "";
   const portraitHtml = face
-    ? '<div class="peek-portrait has-photo"><img src="' + esc(face) + '" alt="' + esc(p.name) + '" loading="lazy" decoding="async" /></div>'
+    ? '<div class="peek-portrait has-photo' + mikeCrop + '"><img src="' + esc(face) + '" alt="' + esc(p.name) + '" loading="lazy" decoding="async" /></div>'
     : personAvatarHtml(p, "avatar-lg");
   card.setAttribute("aria-label", p.name + " — tap to open profile");
   card.tabIndex = 0;
   card.innerHTML = '<button type="button" class="peek-close" aria-label="Clear highlight">×</button>'
-    + '<div class="peek-main" data-peek-open tabindex="-1">' + portraitHtml
+    + '<div class="peek-main">' + portraitHtml
     + '<div class="peek-text"><div class="peek-badge"><span class="fan-legend-dot" style="background:' + b.color + '"></span>' + esc(relationshipBadge(personId)) + '</div>'
     + '<div class="peek-name">' + esc(p.name) + '</div>'
     + '<div class="peek-sub">' + esc([dates, p.relationship].filter(Boolean).join(" · ")) + '</div></div></div>'
-    + (path.length > 1 ? '<div class="peek-path" data-peek-open>' + path.map((l, i) => '<span' + (i === path.length - 1 ? ' class="last"' : '') + '>' + esc(l) + '</span>').join('<i>→</i>') + '</div>' : '')
-    + '<div class="peek-actions">' + centerHereButtonHtml(p, "peek-btn", true) + '</div>';
+    + (path.length > 1 ? '<div class="peek-path">' + path.map((l, i) => '<span' + (i === path.length - 1 ? ' class="last"' : '') + '>' + esc(l) + '</span>').join('<i>→</i>') + '</div>' : '')
+    + '<div class="peek-actions">' + centerHereButtonHtml(p, "peek-btn", true)
+    + '<span class="peek-tap-hint">Tap for profile</span></div>';
   card.classList.add("visible");
   const openProfile = () => { hidePeekCard(false); openPerson(personId, "story"); };
-  card.querySelector(".peek-close").addEventListener("click", (e) => { e.stopPropagation(); hidePeekCard(true); });
-  card.querySelectorAll("[data-peek-open]").forEach((el) => {
-    el.addEventListener("click", (e) => {
-      if (e.target.closest("button")) return;
-      openProfile();
-    });
-  });
+  card.querySelector(".peek-close").addEventListener("click", (e) => { e.stopPropagation(); hidePeekCard(true); }, sig);
+  // Entire card opens profile except close and Explore Branch / Back.
   card.addEventListener("click", (e) => {
-    if (e.target.closest(".peek-close, .peek-actions, [data-center-fan], [data-back-full]")) return;
+    if (e.target.closest(".peek-close, [data-center-fan], [data-back-full]")) return;
     openProfile();
-  });
+  }, sig);
   card.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); hidePeekCard(true); return; }
     if ((e.key === "Enter" || e.key === " ") && !e.target.closest("button")) {
       e.preventDefault();
       openProfile();
     }
-  });
-  card.querySelector("[data-center-fan]")?.addEventListener("click", (e) => { e.stopPropagation(); centerFanHere(personId); });
-  card.querySelector("[data-back-full]")?.addEventListener("click", (e) => { e.stopPropagation(); hidePeekCard(false); backToFullFamily(); });
+  }, sig);
+  card.querySelector("[data-center-fan]")?.addEventListener("click", (e) => { e.stopPropagation(); centerFanHere(personId); }, sig);
+  card.querySelector("[data-back-full]")?.addEventListener("click", (e) => { e.stopPropagation(); hidePeekCard(false); backToFullFamily(); }, sig);
   try { card.focus({ preventScroll: true }); } catch (_) {}
 }
 function hidePeekCard(clearHighlight = true) {
@@ -4926,6 +5004,13 @@ function renderChronicleView() {
       else if (eraLabel && (eraHasDate || eraHasYear)) {
         eraMeta = eraLabel.replace(dateLabel, "").replace(String(it.year || ""), "").replace(/[,·\-–—]+\s*$/g, "").replace(/^\s*[,·\-–—]+\s*/, "").trim();
       }
+      const storyFaces = (it.people || []).map((pid) => byId.people.get(pid)).filter(Boolean)
+        .map((p) => ({ p, face: personFaceImage(p) })).filter((x) => x.face).slice(0, 3);
+      const faceRow = storyFaces.length
+        ? '<div class="chr-story-faces" aria-hidden="true">' + storyFaces.map(({ p, face }) =>
+            '<img class="chr-story-face" src="' + esc(face) + '" alt="" loading="lazy" decoding="async" title="' + esc(p.name) + '" />'
+          ).join("") + '</div>'
+        : "";
       return [
         '<article class="chr-story-card" data-chronicle-id="' + esc(it.id) + '" style="--chr-accent:' + b.color + '">',
         mediaHtml,
@@ -4936,6 +5021,7 @@ function renderChronicleView() {
         '  </div>',
         '  <h3 class="chr-story-title is-clickable" data-open-story="' + esc(it.id) + '">' + esc(it.title) + '</h3>',
         '  <p class="chr-story-prose">' + esc(prose) + '</p>',
+        faceRow,
         '  <div class="chr-story-actions-row"><button class="chr-read-btn" data-open-story="' + esc(it.id) + '" type="button">Read →</button></div>',
         '</div></article>'
       ].join("");
