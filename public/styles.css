@@ -2817,8 +2817,9 @@ html, body { font-size: 1rem; }
   gap: 14px !important;
   padding-right: 0 !important;
 }
-.person-head.no-hero .person-identity {
-  padding-right: 48px !important;
+.person-head.no-hero .person-identity,
+.person-head-clean .person-identity {
+  padding-right: 0 !important;
 }
 .person-identity-text {
   min-width: 0 !important;
@@ -6418,13 +6419,41 @@ a,
 .person-era-text { margin: 4px 0 0; font-size: 0.75rem; line-height: 1.45; color: #4d4438; }
 
 .pop-dual-card {
-  margin-bottom: 16px;
-  padding: 12px;
-  border-radius: 11px;
-  background: #f8f1e4;
-  border: 1px solid rgba(196, 145, 77, 0.4);
+  margin: 0 0 22px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid rgba(28, 24, 18, 0.08);
+  padding-top: 14px;
 }
-.pop-dual-copy { margin: 4px 0 10px; font-size: 0.7813rem; line-height: 1.45; color: #3f382e; }
+.pop-dual-copy {
+  margin: 0 0 8px;
+  font-family: var(--serif);
+  font-size: 0.96875rem;
+  line-height: 1.5;
+  color: #2a2620;
+}
+.pop-dual-card .pop-focus-btn,
+.pop-focus-btn.text-link {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #8a6230;
+  cursor: pointer;
+  letter-spacing: 0.01em;
+}
+.pop-dual-card .pop-focus-btn:hover,
+.pop-focus-btn.text-link:hover {
+  color: #6a4a20;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .pop-dual-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .pop-dual-actions .is-active-pill { background: #1f1d1a; color: #faf7f1; border-color: #1f1d1a; }
 
@@ -7222,27 +7251,33 @@ body.gallery-v41 .family-pill {
 }
 .tree-fit-chip .tfc-arrow { margin-right: 4px; color: #8a6a36; }
 
-/* Simplified person card */
+/* Simplified person card — actions on their own row above identity */
 .person-head-clean {
   position: relative !important;
-  padding: 14px 16px 8px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 12px 16px 14px !important;
   gap: 10px !important;
 }
 .person-head-clean .person-head-actions {
-  position: absolute;
-  top: 10px;
-  right: 12px;
+  position: static !important;
+  top: auto;
+  right: auto;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   z-index: 8;
+  width: 100%;
+  flex: 0 0 auto;
 }
 .person-head-clean .person-identity {
   position: relative !important;
   align-items: flex-start !important;
   gap: 12px !important;
-  padding-right: 118px !important;
-  padding-top: 2px;
+  padding-right: 0 !important;
+  padding-top: 0;
+  width: 100%;
 }
 .person-head-clean .person-identity-text {
   flex: 1 1 auto !important;
@@ -7252,10 +7287,13 @@ body.gallery-v41 .family-pill {
 .person-head-clean .person-name-row {
   padding-right: 0;
   max-width: 100%;
+  flex-wrap: wrap;
 }
 .person-head-clean .person-name {
   max-width: 100%;
   margin-right: 0 !important;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .person-head-clean .person-more {
   position: static !important;
@@ -7267,7 +7305,7 @@ body.gallery-v41 .family-pill {
 }
 .person-head-clean .person-more > summary {
   white-space: nowrap;
-  min-height: 44px;
+  min-height: 40px;
   min-width: 44px;
   display: inline-flex;
   align-items: center;
@@ -7280,16 +7318,16 @@ body.gallery-v41 .family-pill {
   position: static !important;
   top: auto !important;
   right: auto !important;
-  width: 44px !important;
-  height: 44px !important;
-  min-width: 44px;
-  min-height: 44px;
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px;
+  min-height: 40px;
   flex: 0 0 auto;
   margin: 0;
   z-index: 2;
 }
 .person-head-clean .person-more-menu {
-  right: 12px;
+  right: 0;
   top: 100%;
 }
 html[data-text-size="lg"] .person-head-clean .person-head-actions,
@@ -7297,7 +7335,11 @@ html[data-text-size="xl"] .person-head-clean .person-head-actions {
   gap: 10px;
 }
 html[data-text-size="xl"] .person-head-clean .person-identity {
-  padding-right: 132px !important;
+  padding-right: 0 !important;
+}
+html[data-text-size="lg"] .person-head-clean .person-name,
+html[data-text-size="xl"] .person-head-clean .person-name {
+  line-height: 1.15 !important;
 }
 .dossier-extra-places {
   margin: 6px 0 0;
@@ -7727,8 +7769,8 @@ html[data-text-size="xl"] .person-head-clean .person-identity {
 }
 .person-head-clean.no-hero,
 .person-head-clean.has-portrait {
-  padding-top: 22px !important;
-  padding-bottom: 18px !important;
+  padding-top: 12px !important;
+  padding-bottom: 14px !important;
 }
 .person-head-clean.no-hero .person-avatar.avatar-lg {
   width: 72px !important;

@@ -1,5 +1,5 @@
 // Wagner Family Archive — Interactive Archival Web App (v14)
-import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=61";
+import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=62";
 import { ILLUSTRATED_STORIES } from "./stories.js?v=46";
 
 const state = {
@@ -725,12 +725,29 @@ function storyYearOf(st) {
   return m ? Number(m[1]) : null;
 }
 
+/** Silent living-birth floor for story filtering only — never shown in the UI. */
+function livingStoryYearFloor(p) {
+  const now = new Date().getFullYear();
+  const centuryFloor = now - 100;
+  let parentFloor = null;
+  for (const id of p.parents || []) {
+    const par = byId.people.get(id);
+    if (par && Number.isFinite(par.birthYear)) {
+      const cand = par.birthYear + 15;
+      if (parentFloor == null || cand > parentFloor) parentFloor = cand;
+    }
+  }
+  if (parentFloor == null) return centuryFloor;
+  return Math.max(centuryFloor, parentFloor);
+}
+
 function personLifeWindow(p) {
   const now = new Date().getFullYear();
   if (p.living) {
-    // Living birth years are often omitted — never invent a 1975 floor (Pop/Granny are older).
-    // null start = skip lower-bound year filtering; rely on name/primary matching instead.
-    return { start: p.birthYear || null, end: now + 1 };
+    // Prefer a real birth year. Otherwise use a silent estimate:
+    // max(currentYear - 100, parentBirthYear + 15) — never displayed.
+    const start = p.birthYear || livingStoryYearFloor(p);
+    return { start, end: now + 1 };
   }
   const start = p.birthYear || 0;
   let end = p.deathYear || now;
@@ -782,7 +799,7 @@ function storiesAboutPerson(p, limit = 3) {
     if (isDescendantStoryAnchorOnly(st, p.id)) continue;
     const y = storyYearOf(st);
     if (y != null) {
-      if (life.start != null && y < life.start - 1) continue;
+      if (life.start != null && y < life.start) continue;
       if (y > life.end + 1) continue;
     }
     const namedTitle = personNameMentions(p, st.title || "");
@@ -791,8 +808,6 @@ function storiesAboutPerson(p, limit = 3) {
     // Must be primary subject or named in the title — body-only parentheticals don't count
     // (e.g. Nana must not get "Two Jasper Families… Mike & Jennifer").
     if (!first && !namedTitle) continue;
-    // Living people without a birth year: lean harder on being named in title/summary.
-    if (p.living && life.start == null && !namedTitle && !namedBody && !first) continue;
     let score = 0;
     if (namedTitle && first) score += 44;
     else if (namedTitle) score += 32;
@@ -844,9 +859,10 @@ function bioPreviewText(summary, maxChars = 120) {
   // Prefer a word boundary; keep at least ~70% of the budget so short words don't over-trim.
   const soft = cut.replace(/\s+\S*$/, "");
   if (soft.length >= Math.floor(maxChars * 0.7)) cut = soft;
-  cut = cut.replace(/[.,;:\s]+$/, "");
   // Don't leave a dangling 1–2 character token ("Mt", "A") before the ellipsis.
-  cut = cut.replace(/\s+\S{1,2}$/, "").replace(/[.,;:\s]+$/, "");
+  cut = cut.replace(/\s+\S{1,2}$/, "");
+  // Strip trailing punctuation/spaces so we never show "Jasper,…"
+  cut = cut.replace(/[\s.,;:!?…]+$/u, "");
   return { preview: cut + "…", truncated: true };
 }
 
@@ -931,7 +947,7 @@ function personExtraPhotosHtml(p, excludeUrl = "") {
 }
 
 async function init() {
-  const res = await fetch("/data/archive.json?v=61");
+  const res = await fetch("/data/archive.json?v=62");
   state.data = await res.json();
 
   state.data.branches.forEach((b) => byId.branches.set(b.id, b));
@@ -4196,11 +4212,11 @@ function renderPersonDrawer() {
         + "</section>"
       : "";
     const popDualHtml = p.id === "p-steve-wagner"
-      ? '<section class="pop-dual-card"><p class="pop-dual-copy">Steve “Pop” Wagner bridges January &amp; Salladay and Wagner &amp; Boyer — both on the 360° wheel.</p><button class="pill pill-sm pop-focus-btn" data-focus-poplines="1" type="button">Focus Both Lines</button></section>'
+      ? '<section class="pop-dual-card"><p class="pop-dual-copy">Steve “Pop” Wagner bridges January &amp; Salladay and Wagner &amp; Boyer — both on the 360° wheel.</p><button type="button" class="text-link pop-focus-btn" data-focus-poplines="1">Focus Both Lines</button></section>'
       : "";
     tabContent = `
-      ${popDualHtml}
       ${personFactsHtml(p)}
+      ${popDualHtml}
       ${personBioHtml(p)}
       ${photosHtml}
       ${storiesHtml}
