@@ -29,7 +29,7 @@ export const MIGRATION_PATHWAYS = [
         year: "1751–1840s",
         lat: 50.5256,
         lng: 9.6131,
-        zoom: 7.2,
+        zoom: 5.85,
         placeId: "pl-istergiesel-hesse",
         ancestors: "Haas & Hochgesang families",
         significance: "Parish registers in the Fulda diocese anchor the Haas & Hochgesang lines before emigration.",
@@ -400,26 +400,76 @@ function greatCircle(a, b, n = 64) {
   return pts;
 }
 
-// Precompute smooth multi-leg coordinates AND per-leg proof segments for each pathway
-const PATHWAY_GEOMS = MIGRATION_PATHWAYS.map((pw) => {
+/** Earliest year in a waypoint year label ("1751–1840s", "1051 AD", "Present"). */
+export function parsePathwayYear(yearStr) {
+  const s = String(yearStr || "").trim();
+  if (!s) return 0;
+  if (/present/i.test(s)) return 2100;
+  const nums = [...s.matchAll(/(\d{3,4})/g)].map((m) => parseInt(m[1], 10));
+  if (!nums.length) return 0;
+  return Math.min(...nums);
+}
+
+/** Stable chronological stop order for journey playback (earliest → latest). */
+export function chronologicalWaypoints(waypoints) {
+  return (waypoints || [])
+    .map((wp, i) => ({ wp, i, y: parsePathwayYear(wp.year) }))
+    .sort((a, b) => a.y - b.y || a.i - b.i)
+    .map((row) => row.wp);
+}
+
+function buildPathwayGeom(pw) {
+  const waypoints = chronologicalWaypoints(pw.waypoints);
   const fullCoords = [];
   const segments = [];
-  for (let i = 0; i < pw.waypoints.length - 1; i++) {
-    const a = pw.waypoints[i];
-    const b = pw.waypoints[i + 1];
-    const seg = greatCircle([a.lng, a.lat], [b.lng, b.lat], 56);
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const a = waypoints[i];
+    const b = waypoints[i + 1];
+    const seg = greatCircle([a.lng, a.lat], [b.lng, b.lat], 64);
     segments.push({
-      index: i + 1,
+      // 0-based: segment i runs from waypoint[i] → waypoint[i+1] (matches activeStopIndex while traveling).
+      index: i,
       from: a,
       to: b,
       proof: b.proof || "documented",
       coords: seg,
     });
+    // Pin endpoints exactly to waypoint coordinates so the traveler never drifts off the drawn route.
+    if (seg.length) {
+      seg[0] = [a.lng, a.lat];
+      seg[seg.length - 1] = [b.lng, b.lat];
+    }
     if (i > 0) seg.slice(1).forEach((pt) => fullCoords.push(pt));
     else seg.forEach((pt) => fullCoords.push(pt));
   }
-  return { ...pw, fullCoords, segments };
-});
+  const eraStart = waypoints.length ? parsePathwayYear(waypoints[0].year) : 0;
+  const eraEnd = waypoints.length ? parsePathwayYear(waypoints[waypoints.length - 1].year) : 0;
+  return {
+    ...pw,
+    waypoints,
+    fullCoords,
+    segments,
+    chronoEra: eraStart && eraEnd ? (eraStart === eraEnd ? String(eraStart) : eraStart + "–" + (eraEnd >= 2100 ? "Present" : eraEnd)) : pw.era,
+  };
+}
+
+// Precompute chronological routes (earliest stop first) for every curated pathway
+const PATHWAY_GEOMS = MIGRATION_PATHWAYS.map(buildPathwayGeom);
+
+export function getPathwayById(id) {
+  return PATHWAY_GEOMS.find((p) => p.id === id) || null;
+}
+
+export function listPathways() {
+  return PATHWAY_GEOMS.map((p) => ({
+    id: p.id,
+    label: p.label,
+    title: p.title,
+    era: p.chronoEra || p.era,
+    color: p.color,
+    stopCount: p.waypoints.length,
+  }));
+}
 
 export function createArchivalGlobe(host, opts) {
   host.innerHTML = "";
@@ -436,59 +486,335 @@ export function createArchivalGlobe(host, opts) {
   let destroyed = false;
   let mapLoaded = false;
   let pathwaysEnabled = Boolean(opts.initialPathwaysEnabled);
-  let activePathwayId = opts.initialPathwayId || "all";
-  let activeStopIndex = typeof opts.initialStopIndex === "number" ? opts.initialStopIndex : -1;
+  let activePathwayId = opts.initialPathwayId && opts.initialPathwayId !== "all"
+    ? opts.initialPathwayId
+    : (PATHWAY_GEOMS[0]?.id || "haas");
+  let activeStopIndex = typeof opts.initialStopIndex === "number" ? opts.initialStopIndex : 0;
   let pulseRaf = null;
+  let travelerMarker = null;
+  let journeyRaf = null;
+  let journeyPlaying = false;
+  let journeyLegStart = 0;
+  let journeyMode = "dwell"; // dwell | travel
+  let journeyPad = { top: 72, bottom: 150, left: 14, right: 14 };
+  const LEG_MS = 3000;
+  const DWELL_MS = 1100;
+
+  function readPadding() {
+    const pad = opts.getCameraPadding?.();
+    if (pad && typeof pad === "object") {
+      journeyPad = {
+        top: Math.max(0, Number(pad.top) || 0),
+        bottom: Math.max(0, Number(pad.bottom) || 0),
+        left: Math.max(0, Number(pad.left) || 0),
+        right: Math.max(0, Number(pad.right) || 0),
+      };
+    }
+    return journeyPad;
+  }
 
   function stopPulse() {
     if (pulseRaf) { cancelAnimationFrame(pulseRaf); pulseRaf = null; }
   }
 
-  function startPulse() {
-    stopPulse();
-    if (!mapLoaded || !map || !pathwaysEnabled || destroyed || document.hidden) return;
-    const t0 = performance.now();
-    let lastDraw = 0;
-    const tick = (now) => {
-      if (destroyed || !map || !pathwaysEnabled) { pulseRaf = null; return; }
-      if (now - lastDraw < 33) {
-        pulseRaf = requestAnimationFrame(tick);
-        return;
-      }
-      lastDraw = now;
-      const src = map.getSource("migration-pulses");
-      if (src) {
-        const active = activePathwayId === "all"
-          ? PATHWAY_GEOMS
-          : PATHWAY_GEOMS.filter((p) => p.id === activePathwayId);
-        const features = [];
-        active.forEach((pw, idx) => {
-          const pts = pw.fullCoords;
-          if (pts.length < 2) return;
-          const period = activePathwayId === "all" ? 9000 : 7200;
-          const phase = ((Math.max(0, now - t0) + idx * 1400) % period) / period;
-          const fIdx = phase * (pts.length - 1);
-          const i0 = Math.floor(fIdx);
-          const i1 = Math.min(pts.length - 1, i0 + 1);
-          const frac = fIdx - i0;
-          if (!pts[i0] || !pts[i1]) return;
-          const lon = pts[i0][0] + (pts[i1][0] - pts[i0][0]) * frac;
-          const lat = pts[i0][1] + (pts[i1][1] - pts[i0][1]) * frac;
-          features.push({
-            type: "Feature",
-            properties: { color: pw.color, id: pw.id },
-            geometry: { type: "Point", coordinates: [lon, lat] },
-          });
-        });
-        src.setData({ type: "FeatureCollection", features });
-      }
-      pulseRaf = requestAnimationFrame(tick);
-    };
-    pulseRaf = requestAnimationFrame(tick);
+  function stopJourneyLoop() {
+    if (journeyRaf) { cancelAnimationFrame(journeyRaf); journeyRaf = null; }
   }
 
-  const onVisibility = () => { if (document.hidden) stopPulse(); else startPulse(); };
+  function setPulsePoint(lon, lat, color) {
+    if (!mapLoaded || !map) return;
+    const src = map.getSource("migration-pulses");
+    if (!src) return;
+    src.setData({
+      type: "FeatureCollection",
+      features: [{
+        type: "Feature",
+        properties: { color: color || "#B3833A", id: activePathwayId },
+        geometry: { type: "Point", coordinates: [lon, lat] },
+      }],
+    });
+  }
+
+  function ensureTraveler(color) {
+    if (!map || !maplibreglRef) return;
+    if (travelerMarker) {
+      const el = travelerMarker.getElement();
+      if (el) {
+        el.style.setProperty("--traveler-c", color || "#B3833A");
+        el.classList.toggle("is-traveling", journeyMode === "travel" && journeyPlaying);
+      }
+      return;
+    }
+    const el = document.createElement("div");
+    el.className = "ml-traveler";
+    el.style.setProperty("--traveler-c", color || "#B3833A");
+    el.innerHTML = '<span class="ml-traveler-ring"></span><span class="ml-traveler-ring ml-traveler-ring-2"></span><span class="ml-traveler-core"></span>';
+    travelerMarker = new maplibreglRef.Marker({ element: el, anchor: "center", offset: [0, 0] })
+      .setLngLat([0, 0])
+      .addTo(map);
+  }
+
+  function setProgressTrail(coords, color) {
+    if (!map || !mapLoaded) return;
+    const src = map.getSource("migration-progress");
+    if (!src) return;
+    if (!coords || coords.length < 2) {
+      src.setData({ type: "FeatureCollection", features: [] });
+      return;
+    }
+    const clean = coords.map((c) => [Number(c[0]), Number(c[1])]);
+    src.setData({
+      type: "FeatureCollection",
+      features: [{
+        type: "Feature",
+        properties: { color: color || "#B3833A" },
+        geometry: { type: "LineString", coordinates: clean },
+      }],
+    });
+  }
+
+  function setTravelerPoint(lon, lat, color) {
+    if (!map || !mapLoaded) return;
+    const src = map.getSource("migration-traveler");
+    if (!src) return;
+    src.setData({
+      type: "FeatureCollection",
+      features: [{
+        type: "Feature",
+        properties: { color: color || "#B3833A" },
+        geometry: { type: "Point", coordinates: [lon, lat] },
+      }],
+    });
+  }
+
+  function progressCoordsThrough(stopIdx, frac = 1, tipLonLat = null) {
+    const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+    if (!pw || !pw.waypoints.length) return [];
+    const coords = [];
+    const limit = Math.max(0, Math.min(pw.waypoints.length - 1, stopIdx));
+    // Completed legs: segments [0 .. stopIdx-1] fully drawn.
+    for (let i = 0; i < limit; i++) {
+      const seg = pw.segments[i];
+      if (seg?.coords?.length) {
+        if (!coords.length) coords.push(...seg.coords.map((c) => c.slice()));
+        else coords.push(...seg.coords.slice(1).map((c) => c.slice()));
+      }
+    }
+    // Current partial leg while traveling along segments[stopIdx].
+    const travelingPartial = frac > 0 && frac < 1 && limit < pw.waypoints.length - 1;
+    if (travelingPartial) {
+      const seg = pw.segments[limit];
+      if (seg?.coords?.length) {
+        const fIdx = frac * (seg.coords.length - 1);
+        const i0 = Math.floor(fIdx);
+        const i1 = Math.min(seg.coords.length - 1, i0 + 1);
+        const f = fIdx - i0;
+        const tip = tipLonLat || [
+          seg.coords[i0][0] + (seg.coords[i1][0] - seg.coords[i0][0]) * f,
+          seg.coords[i0][1] + (seg.coords[i1][1] - seg.coords[i0][1]) * f,
+        ];
+        // Include vertices up to i0, then the exact traveler tip (never past it).
+        const partial = seg.coords.slice(0, i0 + 1).map((c) => c.slice());
+        const last = partial[partial.length - 1];
+        if (!last || last[0] !== tip[0] || last[1] !== tip[1]) partial.push([tip[0], tip[1]]);
+        else { partial[partial.length - 1] = [tip[0], tip[1]]; }
+        if (!coords.length) coords.push(...partial);
+        else coords.push(...partial.slice(1));
+      }
+    } else if (limit >= 0 && pw.waypoints[limit]) {
+      const tip = tipLonLat || [pw.waypoints[limit].lng, pw.waypoints[limit].lat];
+      if (!coords.length) {
+        // Need 2+ points for a line — seed with previous stop when possible.
+        const prev = limit > 0 ? pw.waypoints[limit - 1] : null;
+        if (prev) coords.push([prev.lng, prev.lat]);
+        coords.push([tip[0], tip[1]]);
+      } else {
+        const last = coords[coords.length - 1];
+        if (last[0] !== tip[0] || last[1] !== tip[1]) coords.push([tip[0], tip[1]]);
+      }
+    }
+    // Hard pin: when an explicit tip is given, the route MUST end there.
+    if (tipLonLat && coords.length) {
+      coords[coords.length - 1] = [tipLonLat[0], tipLonLat[1]];
+    }
+    return coords;
+  }
+
+  let _labelLayoutAt = 0;
+  function moveTraveler(lon, lat, color, relayout = true) {
+    // Prefer the map-layer traveler so it stays in the same CRS as the route line
+    // (HTML markers can drift on globe projection). Keep a light HTML halo for pulse CSS.
+    setTravelerPoint(lon, lat, color);
+    setPulsePoint(lon, lat, color);
+    ensureTraveler(color);
+    if (travelerMarker) {
+      travelerMarker.setLngLat([lon, lat]);
+      const el = travelerMarker.getElement();
+      if (el) {
+        // Hide the HTML core; the GeoJSON circle is the authoritative blip on the line.
+        el.classList.add("is-layer-synced");
+        el.classList.toggle("is-traveling", journeyMode === "travel" && journeyPlaying);
+        el.style.setProperty("--traveler-c", color || "#B3833A");
+      }
+    }
+    if (relayout) {
+      const now = performance.now();
+      if (now - _labelLayoutAt > 120) {
+        _labelLayoutAt = now;
+        layoutLabels();
+      }
+    }
+  }
+
+  function clearTraveler() {
+    if (travelerMarker) {
+      try { travelerMarker.remove(); } catch (_) {}
+      travelerMarker = null;
+    }
+    if (map && mapLoaded) {
+      const src = map.getSource("migration-traveler");
+      if (src) src.setData({ type: "FeatureCollection", features: [] });
+    }
+  }
+
+  function emitJourney(extra = {}) {
+    const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+    if (!pw) return;
+    const stop = pw.waypoints[Math.max(0, Math.min(pw.waypoints.length - 1, activeStopIndex))] || null;
+    opts.onJourneyUpdate?.({
+      pathway: pw,
+      stop,
+      stopIndex: activeStopIndex,
+      stopCount: pw.waypoints.length,
+      playing: journeyPlaying,
+      mode: journeyMode,
+      ...extra,
+    });
+  }
+
+  function cameraTo(lon, lat, zoom, dur = 700) {
+    if (!map) return;
+    const padding = readPadding();
+    const z = Math.max(MIN_GLOBE_ZOOM, Math.min(MAX_GLOBE_ZOOM, zoom));
+    if (dur <= 0) {
+      map.jumpTo({ center: [lon, lat], zoom: z, padding });
+      return;
+    }
+    map.flyTo({
+      center: [lon, lat],
+      zoom: z,
+      padding,
+      duration: dur,
+      essential: true,
+      speed: 1.12,
+      curve: 1.28,
+    });
+  }
+
+  function cameraFollow(lon, lat, zoom, dur = 0) {
+    if (!map) return;
+    const padding = readPadding();
+    const optsCam = { center: [lon, lat], padding, essential: true };
+    if (zoom != null) optsCam.zoom = Math.max(MIN_GLOBE_ZOOM, Math.min(MAX_GLOBE_ZOOM, zoom));
+    if (dur <= 0) map.jumpTo(optsCam);
+    else map.easeTo({ ...optsCam, duration: dur });
+  }
+
+  function startPulse() {
+    // Single-pathway journey uses the traveler blip instead of free-running pulses.
+    stopPulse();
+  }
+
+  const onVisibility = () => {
+    if (document.hidden) {
+      stopPulse();
+      if (journeyPlaying) pauseJourneyInternal(false);
+    }
+  };
   document.addEventListener("visibilitychange", onVisibility);
+
+  function pauseJourneyInternal(emit = true) {
+    journeyPlaying = false;
+    stopJourneyLoop();
+    if (emit) emitJourney();
+  }
+
+  function journeyTick(now) {
+    if (destroyed || !map || !journeyPlaying) { journeyRaf = null; return; }
+    const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+    if (!pw || !pw.waypoints.length) { pauseJourneyInternal(); return; }
+
+    if (journeyMode === "dwell") {
+      if (now - journeyLegStart >= DWELL_MS) {
+        if (activeStopIndex >= pw.waypoints.length - 1) {
+          pauseJourneyInternal();
+          emitJourney({ finished: true });
+          return;
+        }
+        journeyMode = "travel";
+        journeyLegStart = now;
+        const next = pw.waypoints[activeStopIndex + 1];
+        // Drop the outbound leg from solid arcs so only the progress trail draws it.
+        syncPathwaysOnMap(false);
+        emitJourney({ travelingTo: next });
+      }
+      journeyRaf = requestAnimationFrame(journeyTick);
+      return;
+    }
+
+    // travel along current segment
+    const seg = pw.segments[activeStopIndex];
+    const from = pw.waypoints[activeStopIndex];
+    const to = pw.waypoints[activeStopIndex + 1];
+    if (!seg || !from || !to) {
+      pauseJourneyInternal();
+      return;
+    }
+    const t = Math.min(1, (now - journeyLegStart) / LEG_MS);
+    const pts = seg.coords;
+    const fIdx = t * (pts.length - 1);
+    const i0 = Math.floor(fIdx);
+    const i1 = Math.min(pts.length - 1, i0 + 1);
+    const frac = fIdx - i0;
+    const lon = pts[i0][0] + (pts[i1][0] - pts[i0][0]) * frac;
+    const lat = pts[i0][1] + (pts[i1][1] - pts[i0][1]) * frac;
+    const zoom = from.zoom + (to.zoom - from.zoom) * t;
+    moveTraveler(lon, lat, pw.color, false);
+    // Trail tip is the exact traveler position so the drawn route always ends on the marker.
+    setProgressTrail(progressCoordsThrough(activeStopIndex, t, [lon, lat]), pw.color);
+    if ((now - journeyLegStart) % 48 < 20) cameraFollow(lon, lat, zoom, 0);
+
+    if (t >= 1) {
+      activeStopIndex += 1;
+      journeyMode = "dwell";
+      journeyLegStart = now;
+      const stop = pw.waypoints[activeStopIndex];
+      moveTraveler(stop.lng, stop.lat, pw.color);
+      setProgressTrail(progressCoordsThrough(activeStopIndex, 1, [stop.lng, stop.lat]), pw.color);
+      cameraTo(stop.lng, stop.lat, stop.zoom || 6.4, 520);
+      syncPathwaysOnMap(false);
+      emitJourney({ arrived: true });
+    }
+    journeyRaf = requestAnimationFrame(journeyTick);
+  }
+
+  function playJourneyFromCurrent() {
+    const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+    if (!pw) return;
+    pathwaysEnabled = true;
+    journeyPlaying = true;
+    journeyMode = "dwell";
+    journeyLegStart = performance.now();
+    stopJourneyLoop();
+    const stop = pw.waypoints[activeStopIndex] || pw.waypoints[0];
+    if (stop) {
+      moveTraveler(stop.lng, stop.lat, pw.color);
+      cameraTo(stop.lng, stop.lat, stop.zoom || 6.4, 560);
+    }
+    syncPathwaysOnMap(false);
+    emitJourney();
+    journeyRaf = requestAnimationFrame(journeyTick);
+  }
 
   function clearWaypointMarkers() {
     waypointMarkers.forEach((m) => m.remove());
@@ -500,32 +826,43 @@ export function createArchivalGlobe(host, opts) {
     const thinFeatures = [];
     const famFeatures = [];
     const activeSegFeatures = [];
-
+    const aheadFeatures = [];
     for (const pw of PATHWAY_GEOMS) {
-      const isFocused = activePathwayId === "all" || pw.id === activePathwayId;
-      const isSingle = activePathwayId !== "all" && pw.id === activePathwayId;
+      if (pw.id !== activePathwayId) continue;
       for (const seg of pw.segments) {
+        // Segment i runs from stop i → stop i+1. Completed only after arriving at i+1.
+        // The outbound leg from the active stop is never drawn solid in full — while
+        // traveling the progress trail owns it; while dwelling it stays faint ahead.
+        const traveled = seg.index < activeStopIndex;
+        const outbound = seg.index === activeStopIndex;
         const feat = {
           type: "Feature",
           properties: {
             id: pw.id,
             color: seg.proof === "thinBridge" ? "#D97706" : seg.proof === "family" ? "#7C6F5B" : pw.color,
-            focused: isFocused,
-            single: isSingle,
+            focused: true,
+            single: true,
             proof: seg.proof,
+            ahead: !traveled,
           },
           geometry: { type: "LineString", coordinates: seg.coords },
         };
+        if (outbound) {
+          if (journeyMode === "travel") continue; // progress trail only
+          aheadFeatures.push(feat);
+          continue;
+        }
+        if (!traveled) {
+          aheadFeatures.push(feat);
+          continue;
+        }
         if (seg.proof === "thinBridge") thinFeatures.push(feat);
         else if (seg.proof === "family") famFeatures.push(feat);
         else docFeatures.push(feat);
-
-        if (isSingle && activeStopIndex > 0 && seg.index === activeStopIndex) {
-          activeSegFeatures.push(feat);
-        }
+        if (seg.index === activeStopIndex - 1) activeSegFeatures.push(feat);
       }
     }
-    return { docFeatures, thinFeatures, famFeatures, activeSegFeatures };
+    return { docFeatures, thinFeatures, famFeatures, activeSegFeatures, aheadFeatures };
   }
 
   function syncPathwaysOnMap(flyToFocus = false) {
@@ -537,8 +874,13 @@ export function createArchivalGlobe(host, opts) {
       "migration-arcs-thin",
       "migration-arcs-family",
       "migration-active-seg",
+      "migration-arcs-ahead",
+      "migration-progress-glow",
+      "migration-progress",
       "migration-pulses-glow",
       "migration-pulses",
+      "migration-traveler-halo",
+      "migration-traveler",
     ].forEach((lid) => {
       if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", vis);
     });
@@ -547,138 +889,192 @@ export function createArchivalGlobe(host, opts) {
 
     if (!pathwaysEnabled) {
       stopPulse();
+      clearTraveler();
+      setProgressTrail([]);
       markers.forEach((m) => m.getElement().classList.remove("is-dimmed"));
       layoutLabels();
       return;
     }
 
-    const activePaths = activePathwayId === "all"
-      ? PATHWAY_GEOMS
-      : PATHWAY_GEOMS.filter((p) => p.id === activePathwayId);
+    const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId) || PATHWAY_GEOMS[0];
+    if (!pw) return;
 
-    const { docFeatures, thinFeatures, famFeatures, activeSegFeatures } = buildArcFeatures();
+    const { docFeatures, thinFeatures, famFeatures, activeSegFeatures, aheadFeatures } = buildArcFeatures();
     map.getSource("migration-arcs-documented")?.setData({ type: "FeatureCollection", features: docFeatures });
     map.getSource("migration-arcs-thin")?.setData({ type: "FeatureCollection", features: thinFeatures });
     map.getSource("migration-arcs-family")?.setData({ type: "FeatureCollection", features: famFeatures });
     map.getSource("migration-active-seg")?.setData({ type: "FeatureCollection", features: activeSegFeatures });
+    map.getSource("migration-arcs-ahead")?.setData({ type: "FeatureCollection", features: aheadFeatures || [] });
 
     markers.forEach((m) => m.getElement().classList.toggle("is-dimmed", true));
     layoutLabels();
 
-    if (activePathwayId !== "all" && activePaths[0]) {
-      const pw = activePaths[0];
-      pw.waypoints.forEach((wp, idx) => {
-        const el = document.createElement("button");
-        el.type = "button";
-        const isActive = idx === activeStopIndex;
-        const isThin = wp.proof === "thinBridge";
-        const isFam = wp.proof === "family";
-        el.className = "ml-wp"
-          + (idx === 0 ? " is-origin" : idx === pw.waypoints.length - 1 ? " is-dest" : "")
-          + (isActive ? " is-active" : "")
-          + (isThin ? " is-thin-bridge" : isFam ? " is-family-link" : "");
-        el.style.setProperty("--wp-c", isThin ? "#D97706" : pw.color);
-        el.setAttribute("aria-label", wp.name + " (" + wp.year + ")");
-        el.innerHTML = '<span class="ml-wp-num">' + (idx + 1) + '</span>'
-          + '<span class="ml-wp-tag"><strong>' + escapeHtml(wp.name) + '</strong><em>' + escapeHtml(wp.year) + '</em></span>';
-        el.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          api.focusStop(pw.id, idx);
-        });
-        const marker = new maplibreglRef.Marker({ element: el, anchor: "center" }).setLngLat([wp.lng, wp.lat]).addTo(map);
-        waypointMarkers.push(marker);
+    pw.waypoints.forEach((wp, idx) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      const isActive = idx === activeStopIndex;
+      const isThin = wp.proof === "thinBridge";
+      const isFam = wp.proof === "family";
+      el.className = "ml-wp"
+        + (idx === 0 ? " is-origin" : idx === pw.waypoints.length - 1 ? " is-dest" : "")
+        + (isActive ? " is-active" : "")
+        + (isThin ? " is-thin-bridge" : isFam ? " is-family-link" : "");
+      el.style.setProperty("--wp-c", isThin ? "#D97706" : pw.color);
+      el.setAttribute("aria-label", wp.name + " (" + wp.year + ")");
+      // Number-only markers — year lives in the journey dock so it never collides with the traveler blip.
+      // Hide the active stop's number; the traveler blip owns that point.
+      el.innerHTML = isActive ? "" : '<span class="ml-wp-num">' + (idx + 1) + '</span>';
+      if (isActive) el.style.opacity = "0";
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        api.focusStop(pw.id, idx);
       });
-    } else {
-      PATHWAY_GEOMS.forEach((pw) => {
-        const orig = pw.waypoints[0];
-        const el = document.createElement("button");
-        el.type = "button";
-        el.className = "ml-wp ml-wp-mini";
-        el.style.setProperty("--wp-c", pw.color);
-        el.setAttribute("aria-label", pw.title);
-        el.innerHTML = '<span class="ml-wp-dot"></span>';
-        el.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          opts.onSelectPathway?.(pw.id);
-        });
-        const marker = new maplibreglRef.Marker({ element: el, anchor: "center" }).setLngLat([orig.lng, orig.lat]).addTo(map);
-        waypointMarkers.push(marker);
-      });
-    }
+      const marker = new maplibreglRef.Marker({ element: el, anchor: "center" }).setLngLat([wp.lng, wp.lat]).addTo(map);
+      waypointMarkers.push(marker);
+    });
 
-    startPulse();
-
-    if (flyToFocus) {
-      if (activePathwayId === "all") {
-        api.flyTo(-38, 43, 1.85, 760);
-      } else if (activePaths[0]) {
-        if (activeStopIndex >= 0 && activePaths[0].waypoints[activeStopIndex]) {
-          const wp = activePaths[0].waypoints[activeStopIndex];
-          api.flyTo(wp.lng, wp.lat, wp.zoom || 6.4, 760);
-        } else if (activePaths[0].view) {
-          const v = activePaths[0].view;
-          api.flyTo(v.lon, v.lat, v.zoom, 760);
-        }
+    // While traveling, journeyTick owns traveler + progress tip — don't yank them back to the stop.
+    if (journeyMode !== "travel") {
+      const cur = pw.waypoints[Math.max(0, activeStopIndex)] || pw.waypoints[0];
+      if (cur) {
+        moveTraveler(cur.lng, cur.lat, pw.color);
+        setProgressTrail(progressCoordsThrough(activeStopIndex, 1, [cur.lng, cur.lat]), pw.color);
       }
+      if (flyToFocus && cur) {
+        cameraTo(cur.lng, cur.lat, cur.zoom || 6.4, 720);
+      }
+    } else if (flyToFocus) {
+      const cur = pw.waypoints[Math.max(0, activeStopIndex)] || pw.waypoints[0];
+      if (cur) cameraTo(cur.lng, cur.lat, cur.zoom || 6.4, 720);
     }
   }
 
   const api = {
     flyTo(lon, lat, zoom, dur = 680) {
-      if (!map) return;
-      map.flyTo({
-        center: [lon, lat],
-        zoom: Math.max(MIN_GLOBE_ZOOM, Math.min(MAX_GLOBE_ZOOM, zoom)),
-        speed: 1.2,
-        curve: 1.42,
-        duration: dur,
-        essential: true,
-      });
+      cameraTo(lon, lat, zoom, dur);
     },
     flyPreset(key) {
       const p = GLOBE_PRESETS[key] || GLOBE_PRESETS.atlantic;
-      api.flyTo(p.lon, p.lat, p.zoom, 720);
+      cameraTo(p.lon, p.lat, p.zoom, 720);
     },
-    setPathways(enabled, pathwayId = "all", flyToFocus = true, stopIdx = -1) {
+    setPathways(enabled, pathwayId, flyToFocus = true, stopIdx = 0) {
+      pauseJourneyInternal(false);
       pathwaysEnabled = Boolean(enabled);
-      activePathwayId = pathwayId || "all";
-      activeStopIndex = typeof stopIdx === "number" ? stopIdx : -1;
+      const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId) || PATHWAY_GEOMS[0];
+      activePathwayId = pw ? pw.id : activePathwayId;
+      activeStopIndex = typeof stopIdx === "number" && stopIdx >= 0
+        ? Math.min(stopIdx, Math.max(0, (pw?.waypoints.length || 1) - 1))
+        : 0;
       syncPathwaysOnMap(flyToFocus);
+      emitJourney();
+    },
+    /** Select one pathway and always start at its earliest chronological stop. */
+    selectPathway(pathwayId, { play = false } = {}) {
+      pauseJourneyInternal(false);
+      const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId) || PATHWAY_GEOMS[0];
+      if (!pw) return;
+      pathwaysEnabled = true;
+      activePathwayId = pw.id;
+      activeStopIndex = 0;
+      journeyMode = "dwell";
+      syncPathwaysOnMap(false);
+      emitJourney({ selected: true });
+      if (map && mapLoaded) {
+        const stop = pw.waypoints[0];
+        if (stop) {
+          const targetZ = stop.zoom || 5.85;
+          const settle = () => {
+            if (destroyed || !map || activePathwayId !== pw.id) return;
+            moveTraveler(stop.lng, stop.lat, pw.color);
+            cameraTo(stop.lng, stop.lat, targetZ, 0);
+            try { map.triggerRepaint(); } catch (_) {}
+          };
+          settle();
+          map.once("idle", settle);
+          setTimeout(settle, 800);
+        }
+      }
+      if (play) playJourneyFromCurrent();
     },
     focusStop(pathwayId, stopIdx) {
+      pauseJourneyInternal(false);
       const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId);
       if (!pw) return;
       const clamped = Math.max(0, Math.min(pw.waypoints.length - 1, stopIdx));
       pathwaysEnabled = true;
       activePathwayId = pw.id;
       activeStopIndex = clamped;
+      journeyMode = "dwell";
       syncPathwaysOnMap(false);
       const wp = pw.waypoints[clamped];
       if (wp) {
-        api.flyTo(wp.lng, wp.lat, wp.zoom || 6.4, 740);
+        moveTraveler(wp.lng, wp.lat, pw.color);
+        cameraTo(wp.lng, wp.lat, wp.zoom || 6.4, 640);
         opts.onSelectWaypoint?.(pw, wp, clamped);
+        emitJourney({ scrubbed: true });
       }
     },
-    fitPathway(pathwayId) {
-      const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId);
-      if (!pw) {
-        api.flyTo(-38, 43, 1.85, 760);
+    playJourney() {
+      const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+      if (!pw) return;
+      if (activeStopIndex >= pw.waypoints.length - 1 && journeyMode === "dwell") {
+        activeStopIndex = 0;
+      }
+      playJourneyFromCurrent();
+    },
+    pauseJourney() {
+      pauseJourneyInternal(true);
+    },
+    replayJourney() {
+      pauseJourneyInternal(false);
+      activeStopIndex = 0;
+      journeyMode = "dwell";
+      syncPathwaysOnMap(true);
+      playJourneyFromCurrent();
+    },
+    isJourneyPlaying() { return journeyPlaying; },
+    getActivePathwayId() { return activePathwayId; },
+    getActiveStopIndex() { return activeStopIndex; },
+    refreshPadding(recenter = true) {
+      readPadding();
+      if (!recenter || !map) return;
+      // Prefer an open place pin so the sheet never covers the selection.
+      const selected = stateSelectedCenter();
+      if (selected) {
+        cameraTo(selected.lng, selected.lat, map.getZoom(), 420);
         return;
       }
-      activeStopIndex = -1;
+      const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+      const wp = pw?.waypoints?.[Math.max(0, activeStopIndex)];
+      if (wp) cameraTo(wp.lng, wp.lat, map.getZoom(), 420);
+    },
+    fitPathway(pathwayId) {
+      pauseJourneyInternal(false);
+      const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId);
+      if (!pw || !pw.waypoints.length) {
+        cameraTo(-38, 43, 1.85, 760);
+        return;
+      }
+      activePathwayId = pw.id;
+      activeStopIndex = 0;
       syncPathwaysOnMap(false);
-      if (pw.view) api.flyTo(pw.view.lon, pw.view.lat, pw.view.zoom, 760);
+      const first = pw.waypoints[0];
+      cameraTo(first.lng, first.lat, first.zoom || 5.5, 760);
+      emitJourney();
     },
     zoomBy(factor) {
       if (!map) return;
       const z = Math.max(MIN_GLOBE_ZOOM, Math.min(MAX_GLOBE_ZOOM, map.getZoom() + Math.log2(factor)));
-      map.easeTo({ zoom: z, duration: 260 });
+      map.easeTo({ zoom: z, duration: 260, padding: readPadding() });
     },
     getZoom() { return map ? map.getZoom() : initial.zoom; },
     destroy() {
       destroyed = true;
+      pauseJourneyInternal(false);
       document.removeEventListener("visibilitychange", onVisibility);
       stopPulse();
+      stopJourneyLoop();
+      clearTraveler();
       if (ro) ro.disconnect();
       clearWaypointMarkers();
       markers.forEach((m) => m.remove());
@@ -687,6 +1083,14 @@ export function createArchivalGlobe(host, opts) {
       host.innerHTML = "";
     },
   };
+
+  function stateSelectedCenter() {
+    const selId = opts.getSelectedPlaceId?.();
+    if (!selId) return null;
+    const places = opts.getVisiblePlaces?.() || [];
+    const pl = places.find((p) => p.id === selId);
+    return pl ? { lng: pl.lng, lat: pl.lat } : null;
+  }
 
   loadMapLibre().then((maplibregl) => {
     if (destroyed) return;
@@ -754,7 +1158,10 @@ export function createArchivalGlobe(host, opts) {
       map.addSource("migration-arcs-thin", { type: "geojson", data: emptyFC });
       map.addSource("migration-arcs-family", { type: "geojson", data: emptyFC });
       map.addSource("migration-active-seg", { type: "geojson", data: emptyFC });
+      map.addSource("migration-progress", { type: "geojson", data: emptyFC });
+      map.addSource("migration-arcs-ahead", { type: "geojson", data: emptyFC });
       map.addSource("migration-pulses", { type: "geojson", data: emptyFC });
+      map.addSource("migration-traveler", { type: "geojson", data: emptyFC });
 
       // Soft warm outer halo for documented arcs
       map.addLayer({
@@ -825,6 +1232,45 @@ export function createArchivalGlobe(host, opts) {
         },
       });
 
+      // Faint untraveled route ahead of the traveler
+      map.addLayer({
+        id: "migration-arcs-ahead",
+        type: "line",
+        source: "migration-arcs-ahead",
+        layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 1, 1.6, 6, 2.0, 12, 2.4],
+          "line-opacity": 0.14,
+          "line-dasharray": [1.4, 2.2],
+        },
+      });
+
+      // Progressive trail drawn behind the traveler
+      map.addLayer({
+        id: "migration-progress-glow",
+        type: "line",
+        source: "migration-progress",
+        layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": 10,
+          "line-blur": 4,
+          "line-opacity": 0.35,
+        },
+      });
+      map.addLayer({
+        id: "migration-progress",
+        type: "line",
+        source: "migration-progress",
+        layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 1, 4.2, 6, 5.2, 12, 6],
+          "line-opacity": 0.96,
+        },
+      });
+
       // Traveling light halo + core dot
       map.addLayer({
         id: "migration-pulses-glow",
@@ -852,6 +1298,33 @@ export function createArchivalGlobe(host, opts) {
         },
       });
 
+      // Authoritative traveler blip in the same CRS as the progress line (no HTML marker drift).
+      map.addLayer({
+        id: "migration-traveler-halo",
+        type: "circle",
+        source: "migration-traveler",
+        layout: { visibility: "none" },
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 2, 10, 8, 14, 12, 16],
+          "circle-color": ["get", "color"],
+          "circle-opacity": 0.28,
+          "circle-blur": 0.55,
+        },
+      });
+      map.addLayer({
+        id: "migration-traveler",
+        type: "circle",
+        source: "migration-traveler",
+        layout: { visibility: "none" },
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 2, 5.5, 8, 7.5, 12, 9],
+          "circle-color": ["get", "color"],
+          "circle-stroke-width": 2.5,
+          "circle-stroke-color": "#FFFDF8",
+          "circle-opacity": 0.98,
+        },
+      });
+
       // Clicking any pathway arc focuses that pathway
       ["migration-arcs-documented", "migration-arcs-thin", "migration-arcs-family"].forEach((layerId) => {
         map.on("click", layerId, (e) => {
@@ -865,7 +1338,24 @@ export function createArchivalGlobe(host, opts) {
       });
 
       buildMarkers(maplibregl);
-      syncPathwaysOnMap(pathwaysEnabled);
+      syncPathwaysOnMap(false);
+      // Jump to the first stop at its intended zoom once the style/tiles are idle (sharp, not mid-fly blur).
+      if (pathwaysEnabled) {
+        const pw0 = PATHWAY_GEOMS.find((p) => p.id === activePathwayId) || PATHWAY_GEOMS[0];
+        const wp0 = pw0?.waypoints?.[0];
+        if (wp0) {
+          const targetZ = wp0.zoom || 5.85;
+          moveTraveler(wp0.lng, wp0.lat, pw0.color);
+          const settle = () => {
+            if (destroyed || !map) return;
+            cameraTo(wp0.lng, wp0.lat, targetZ, 0);
+            try { map.triggerRepaint(); } catch (_) {}
+          };
+          map.once("idle", settle);
+          // Fallback if idle already fired before we subscribed.
+          setTimeout(settle, 900);
+        }
+      }
       opts.onZoomChange?.(map.getZoom());
     });
 
@@ -902,13 +1392,14 @@ export function createArchivalGlobe(host, opts) {
       const color = opts.getPlaceColor(pl);
       const isSel = selId === pl.id;
       const r = count >= 8 ? 6.5 : count >= 3 ? 5.2 : 4.2;
+      const label = shortPinLabel(pl);
       const el = document.createElement("button");
       el.type = "button";
       el.className = "ml-pin" + (isSel ? " is-selected" : "");
       el.setAttribute("aria-label", pl.name);
       el.style.setProperty("--pin-c", color);
       el.style.setProperty("--pin-r", r + "px");
-      el.innerHTML = '<span class="ml-pin-dot"></span><span class="ml-pin-lbl">' + escapeHtml(pl.shortName || pl.name) + "</span>";
+      el.innerHTML = '<span class="ml-pin-dot"></span><span class="ml-pin-label">' + escapeHtml(label) + "</span>";
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
         selectPlace(pl, count);
@@ -916,20 +1407,37 @@ export function createArchivalGlobe(host, opts) {
       const marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([pl.lng, pl.lat]).addTo(map);
       marker._pl = pl;
       marker._count = count;
+      marker._label = label;
       markers.push(marker);
     }
     layoutLabels();
   }
 
+  function shortPinLabel(pl) {
+    const raw = String(pl.shortName || pl.name || "").trim();
+    // Keep Jasper-area labels short so Fairview / Jasper don't stack into one blob.
+    if (/jasper/i.test(raw)) {
+      if (/fairview/i.test(raw)) return "Fairview";
+      if (/cemetery|cem\./i.test(raw)) return "Cemetery";
+      return "Jasper";
+    }
+    if (raw.length > 18) return raw.slice(0, 16).replace(/\s+\S*$/, "") + "…";
+    return raw;
+  }
+
   function selectPlace(pl, count) {
+    pauseJourneyInternal(false);
     markers.forEach((m) => m.getElement().classList.toggle("is-selected", m._pl.id === pl.id));
     opts.onSelectCluster({ items: [{ pl, count }], label: pl.name });
-    if (map) {
-      const z = map.getZoom();
-      const target = z < 4.5 ? 6.8 : Math.max(z, 8.6);
-      if (z < target - 0.05) map.flyTo({ center: [pl.lng, pl.lat], zoom: target, speed: 1.15, curve: 1.4, essential: true });
-      else map.easeTo({ center: [pl.lng, pl.lat], duration: 360 });
-    }
+    // Defer camera until the place sheet has painted so padding includes its real height.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        readPadding();
+        const z = map ? map.getZoom() : 6;
+        const target = z < 4.5 ? 6.8 : Math.max(z, 8.2);
+        cameraTo(pl.lng, pl.lat, target, 560);
+      });
+    });
   }
 
   function nearestPin(pt, pad) {
@@ -947,6 +1455,15 @@ export function createArchivalGlobe(host, opts) {
     if (!map) return;
     const z = map.getZoom();
     const w = container.clientWidth, h = container.clientHeight;
+    const pad = readPadding();
+    // Clear a halo around the traveler so place labels never cover the blip.
+    let travelerPt = null;
+    if (travelerMarker && pathwaysEnabled) {
+      try {
+        const ll = travelerMarker.getLngLat();
+        travelerPt = map.project([ll.lng, ll.lat]);
+      } catch (_) { travelerPt = null; }
+    }
     const ranked = markers.map((m) => {
       const p = map.project([m._pl.lng, m._pl.lat]);
       const sel = m.getElement().classList.contains("is-selected");
@@ -955,19 +1472,48 @@ export function createArchivalGlobe(host, opts) {
 
     const boxes = [];
     for (const item of ranked) {
-      const lbl = item.m.getElement().querySelector(".ml-pin-lbl");
+      const el = item.m.getElement();
+      const lbl = el.querySelector(".ml-pin-label, .ml-pin-lbl");
       if (!lbl) continue;
       if (item.x < -30 || item.x > w + 30 || item.y < -30 || item.y > h + 30) {
         lbl.style.opacity = "0";
         continue;
       }
-      if (pathwaysEnabled && !item.sel && z < 7.5) {
+      // Keep labels out of the covered top/bottom UI bands.
+      if (item.y < pad.top + 8 || item.y > h - pad.bottom - 8) {
         lbl.style.opacity = "0";
         continue;
       }
-      const allow = item.sel || (z >= 7) || (z >= 4.2 && item.count >= 2) || (z >= 2.2 && item.count >= 4) || item.count >= 8;
+      if (travelerPt && Math.hypot(item.x - travelerPt.x, item.y - travelerPt.y) < 46) {
+        // Selected pin near traveler: shift label above so it stays readable without covering the blip.
+        if (item.sel) {
+          lbl.style.left = "50%";
+          lbl.style.top = "auto";
+          lbl.style.bottom = "calc(100% + 6px)";
+          lbl.style.transform = "translateX(-50%)";
+        } else {
+          lbl.style.opacity = "0";
+          continue;
+        }
+      } else {
+        lbl.style.left = "calc(50% + 9px)";
+        lbl.style.top = "50%";
+        lbl.style.bottom = "auto";
+        lbl.style.transform = "translateY(-50%)";
+      }
+      if (pathwaysEnabled && !item.sel && z < 8.2) {
+        lbl.style.opacity = "0";
+        continue;
+      }
+      const allow = item.sel || (z >= 7.4) || (z >= 5 && item.count >= 3) || (z >= 3 && item.count >= 6) || item.count >= 10;
       if (!allow) { lbl.style.opacity = "0"; continue; }
-      const box = { x0: item.x - 42, y0: item.y - 22, x1: item.x + 42, y1: item.y + 4 };
+      // Measure real label width so nearby Jasper-area names don't stack.
+      const lw = Math.max(36, Math.min(140, lbl.offsetWidth || ((item.m._label || "").length * 6.2)));
+      const lh = 16;
+      const above = lbl.style.bottom && lbl.style.bottom !== "auto";
+      const box = above
+        ? { x0: item.x - lw / 2 - 4, y0: item.y - lh - 18, x1: item.x + lw / 2 + 4, y1: item.y - 4 }
+        : { x0: item.x - 8, y0: item.y - lh - 6, x1: item.x + lw + 8, y1: item.y + 6 };
       const collides = !item.sel && boxes.some((b) => !(box.x1 < b.x0 || box.x0 > b.x1 || box.y1 < b.y0 || box.y0 > b.y1));
       if (collides) { lbl.style.opacity = "0"; continue; }
       boxes.push(box);
