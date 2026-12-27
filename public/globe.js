@@ -497,8 +497,40 @@ export function createArchivalGlobe(host, opts) {
   let journeyLegStart = 0;
   let journeyMode = "dwell"; // dwell | travel
   let journeyPad = { top: 72, bottom: 150, left: 14, right: 14 };
+  let cameraEpoch = 0;
+  let settleTimer = null;
+  let settleIdleHandler = null;
+  let pauseSnapshot = null; // { mode, stopIndex, legElapsed, pathwayId }
+  let waypointMarkersPwId = null;
   const LEG_MS = 3000;
   const DWELL_MS = 1100;
+
+  function bumpCameraEpoch() {
+    cameraEpoch += 1;
+    if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+    if (settleIdleHandler && map) {
+      try { map.off("idle", settleIdleHandler); } catch (_) {}
+      settleIdleHandler = null;
+    }
+    return cameraEpoch;
+  }
+
+  function scheduleFirstStopSettle(pw, stop) {
+    if (!map || !pw || !stop) return;
+    const epoch = cameraEpoch;
+    const run = () => {
+      if (destroyed || !map || epoch !== cameraEpoch) return;
+      if (activePathwayId !== pw.id || journeyPlaying) return;
+      if (activeStopIndex !== 0 || journeyMode !== "dwell") return;
+      moveTraveler(stop.lng, stop.lat, pw.color);
+      cameraTo(stop.lng, stop.lat, stop.zoom || 5.85, 0);
+      try { map.triggerRepaint(); } catch (_) {}
+    };
+    run();
+    settleIdleHandler = run;
+    map.once("idle", settleIdleHandler);
+    settleTimer = setTimeout(run, 700);
+  }
 
   function readPadding() {
     const pad = opts.getCameraPadding?.();
@@ -728,15 +760,30 @@ export function createArchivalGlobe(host, opts) {
   const onVisibility = () => {
     if (document.hidden) {
       stopPulse();
-      if (journeyPlaying) pauseJourneyInternal(false);
+      if (journeyPlaying) pauseJourneyInternal(true);
     }
   };
   document.addEventListener("visibilitychange", onVisibility);
 
+  function travelingToExtra() {
+    if (journeyMode !== "travel") return {};
+    const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+    const next = pw?.waypoints?.[activeStopIndex + 1];
+    return next ? { travelingTo: next } : {};
+  }
+
   function pauseJourneyInternal(emit = true) {
+    if (journeyPlaying) {
+      pauseSnapshot = {
+        mode: journeyMode,
+        stopIndex: activeStopIndex,
+        legElapsed: Math.max(0, performance.now() - journeyLegStart),
+        pathwayId: activePathwayId,
+      };
+    }
     journeyPlaying = false;
     stopJourneyLoop();
-    if (emit) emitJourney();
+    if (emit) emitJourney(travelingToExtra());
   }
 
   function journeyTick(now) {
@@ -747,6 +794,7 @@ export function createArchivalGlobe(host, opts) {
     if (journeyMode === "dwell") {
       if (now - journeyLegStart >= DWELL_MS) {
         if (activeStopIndex >= pw.waypoints.length - 1) {
+          pauseSnapshot = null;
           pauseJourneyInternal();
           emitJourney({ finished: true });
           return;
@@ -782,16 +830,19 @@ export function createArchivalGlobe(host, opts) {
     moveTraveler(lon, lat, pw.color, false);
     // Trail tip is the exact traveler position so the drawn route always ends on the marker.
     setProgressTrail(progressCoordsThrough(activeStopIndex, t, [lon, lat]), pw.color);
-    if ((now - journeyLegStart) % 48 < 20) cameraFollow(lon, lat, zoom, 0);
+    // Follow every frame so the camera never lags behind the blip.
+    cameraFollow(lon, lat, zoom, 0);
 
     if (t >= 1) {
       activeStopIndex += 1;
       journeyMode = "dwell";
       journeyLegStart = now;
+      pauseSnapshot = null;
       const stop = pw.waypoints[activeStopIndex];
       moveTraveler(stop.lng, stop.lat, pw.color);
       setProgressTrail(progressCoordsThrough(activeStopIndex, 1, [stop.lng, stop.lat]), pw.color);
-      cameraTo(stop.lng, stop.lat, stop.zoom || 6.4, 520);
+      // Soft settle at arrival — dwell owns the camera; no competing follow.
+      cameraTo(stop.lng, stop.lat, stop.zoom || 6.4, 480);
       syncPathwaysOnMap(false);
       emitJourney({ arrived: true });
     }
@@ -801,15 +852,38 @@ export function createArchivalGlobe(host, opts) {
   function playJourneyFromCurrent() {
     const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
     if (!pw) return;
+    bumpCameraEpoch();
     pathwaysEnabled = true;
+    stopJourneyLoop();
+
+    // Resume mid-leg / mid-dwell without snapping back to the previous stop.
+    const snap = pauseSnapshot;
+    if (
+      snap
+      && snap.pathwayId === activePathwayId
+      && snap.stopIndex === activeStopIndex
+      && (snap.mode === "travel" || snap.mode === "dwell")
+    ) {
+      journeyPlaying = true;
+      journeyMode = snap.mode;
+      const maxElapsed = snap.mode === "travel" ? LEG_MS - 16 : Math.max(0, DWELL_MS - 40);
+      journeyLegStart = performance.now() - Math.min(snap.legElapsed, maxElapsed);
+      pauseSnapshot = null;
+      syncPathwaysOnMap(false);
+      emitJourney(travelingToExtra());
+      journeyRaf = requestAnimationFrame(journeyTick);
+      return;
+    }
+
+    pauseSnapshot = null;
     journeyPlaying = true;
     journeyMode = "dwell";
     journeyLegStart = performance.now();
-    stopJourneyLoop();
     const stop = pw.waypoints[activeStopIndex] || pw.waypoints[0];
     if (stop) {
       moveTraveler(stop.lng, stop.lat, pw.color);
-      cameraTo(stop.lng, stop.lat, stop.zoom || 6.4, 560);
+      setProgressTrail(progressCoordsThrough(activeStopIndex, 1, [stop.lng, stop.lat]), pw.color);
+      cameraTo(stop.lng, stop.lat, stop.zoom || 6.4, 420);
     }
     syncPathwaysOnMap(false);
     emitJourney();
@@ -817,8 +891,57 @@ export function createArchivalGlobe(host, opts) {
   }
 
   function clearWaypointMarkers() {
-    waypointMarkers.forEach((m) => m.remove());
+    waypointMarkers.forEach((m) => { try { m.remove(); } catch (_) {} });
     waypointMarkers.length = 0;
+    waypointMarkersPwId = null;
+  }
+
+  function updateWaypointMarkerStates(pw) {
+    if (!pw || waypointMarkersPwId !== pw.id || waypointMarkers.length !== pw.waypoints.length) return false;
+    pw.waypoints.forEach((wp, idx) => {
+      const marker = waypointMarkers[idx];
+      const el = marker?.getElement?.();
+      if (!el) return;
+      const isActive = idx === activeStopIndex;
+      const isThin = wp.proof === "thinBridge";
+      const isFam = wp.proof === "family";
+      el.className = "ml-wp"
+        + (idx === 0 ? " is-origin" : idx === pw.waypoints.length - 1 ? " is-dest" : "")
+        + (isActive ? " is-active" : "")
+        + (isThin ? " is-thin-bridge" : isFam ? " is-family-link" : "");
+      el.style.setProperty("--wp-c", isThin ? "#D97706" : pw.color);
+      el.innerHTML = isActive ? "" : '<span class="ml-wp-num">' + (idx + 1) + "</span>";
+      el.style.opacity = isActive ? "0" : "";
+    });
+    return true;
+  }
+
+  function ensureWaypointMarkers(pw) {
+    if (!map || !maplibreglRef || !pw) return;
+    if (updateWaypointMarkerStates(pw)) return;
+    clearWaypointMarkers();
+    waypointMarkersPwId = pw.id;
+    pw.waypoints.forEach((wp, idx) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      const isActive = idx === activeStopIndex;
+      const isThin = wp.proof === "thinBridge";
+      const isFam = wp.proof === "family";
+      el.className = "ml-wp"
+        + (idx === 0 ? " is-origin" : idx === pw.waypoints.length - 1 ? " is-dest" : "")
+        + (isActive ? " is-active" : "")
+        + (isThin ? " is-thin-bridge" : isFam ? " is-family-link" : "");
+      el.style.setProperty("--wp-c", isThin ? "#D97706" : pw.color);
+      el.setAttribute("aria-label", wp.name + " (" + wp.year + ")");
+      el.innerHTML = isActive ? "" : '<span class="ml-wp-num">' + (idx + 1) + "</span>";
+      if (isActive) el.style.opacity = "0";
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        api.focusStop(pw.id, idx);
+      });
+      const marker = new maplibreglRef.Marker({ element: el, anchor: "center" }).setLngLat([wp.lng, wp.lat]).addTo(map);
+      waypointMarkers.push(marker);
+    });
   }
 
   function buildArcFeatures() {
@@ -885,9 +1008,8 @@ export function createArchivalGlobe(host, opts) {
       if (map.getLayer(lid)) map.setLayoutProperty(lid, "visibility", vis);
     });
 
-    clearWaypointMarkers();
-
     if (!pathwaysEnabled) {
+      clearWaypointMarkers();
       stopPulse();
       clearTraveler();
       setProgressTrail([]);
@@ -909,29 +1031,8 @@ export function createArchivalGlobe(host, opts) {
     markers.forEach((m) => m.getElement().classList.toggle("is-dimmed", true));
     layoutLabels();
 
-    pw.waypoints.forEach((wp, idx) => {
-      const el = document.createElement("button");
-      el.type = "button";
-      const isActive = idx === activeStopIndex;
-      const isThin = wp.proof === "thinBridge";
-      const isFam = wp.proof === "family";
-      el.className = "ml-wp"
-        + (idx === 0 ? " is-origin" : idx === pw.waypoints.length - 1 ? " is-dest" : "")
-        + (isActive ? " is-active" : "")
-        + (isThin ? " is-thin-bridge" : isFam ? " is-family-link" : "");
-      el.style.setProperty("--wp-c", isThin ? "#D97706" : pw.color);
-      el.setAttribute("aria-label", wp.name + " (" + wp.year + ")");
-      // Number-only markers — year lives in the journey dock so it never collides with the traveler blip.
-      // Hide the active stop's number; the traveler blip owns that point.
-      el.innerHTML = isActive ? "" : '<span class="ml-wp-num">' + (idx + 1) + '</span>';
-      if (isActive) el.style.opacity = "0";
-      el.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        api.focusStop(pw.id, idx);
-      });
-      const marker = new maplibreglRef.Marker({ element: el, anchor: "center" }).setLngLat([wp.lng, wp.lat]).addTo(map);
-      waypointMarkers.push(marker);
-    });
+    // Keep numbered stop markers; only rebuild when the pathway changes.
+    ensureWaypointMarkers(pw);
 
     // While traveling, journeyTick owns traveler + progress tip — don't yank them back to the stop.
     if (journeyMode !== "travel") {
@@ -943,9 +1044,6 @@ export function createArchivalGlobe(host, opts) {
       if (flyToFocus && cur) {
         cameraTo(cur.lng, cur.lat, cur.zoom || 6.4, 720);
       }
-    } else if (flyToFocus) {
-      const cur = pw.waypoints[Math.max(0, activeStopIndex)] || pw.waypoints[0];
-      if (cur) cameraTo(cur.lng, cur.lat, cur.zoom || 6.4, 720);
     }
   }
 
@@ -958,6 +1056,8 @@ export function createArchivalGlobe(host, opts) {
       cameraTo(p.lon, p.lat, p.zoom, 720);
     },
     setPathways(enabled, pathwayId, flyToFocus = true, stopIdx = 0) {
+      bumpCameraEpoch();
+      pauseSnapshot = null;
       pauseJourneyInternal(false);
       pathwaysEnabled = Boolean(enabled);
       const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId) || PATHWAY_GEOMS[0];
@@ -965,11 +1065,14 @@ export function createArchivalGlobe(host, opts) {
       activeStopIndex = typeof stopIdx === "number" && stopIdx >= 0
         ? Math.min(stopIdx, Math.max(0, (pw?.waypoints.length || 1) - 1))
         : 0;
+      journeyMode = "dwell";
       syncPathwaysOnMap(flyToFocus);
       emitJourney();
     },
     /** Select one pathway and always start at its earliest chronological stop. */
     selectPathway(pathwayId, { play = false } = {}) {
+      bumpCameraEpoch();
+      pauseSnapshot = null;
       pauseJourneyInternal(false);
       const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId) || PATHWAY_GEOMS[0];
       if (!pw) return;
@@ -977,26 +1080,23 @@ export function createArchivalGlobe(host, opts) {
       activePathwayId = pw.id;
       activeStopIndex = 0;
       journeyMode = "dwell";
+      clearWaypointMarkers();
       syncPathwaysOnMap(false);
       emitJourney({ selected: true });
       if (map && mapLoaded) {
         const stop = pw.waypoints[0];
         if (stop) {
-          const targetZ = stop.zoom || 5.85;
-          const settle = () => {
-            if (destroyed || !map || activePathwayId !== pw.id) return;
-            moveTraveler(stop.lng, stop.lat, pw.color);
-            cameraTo(stop.lng, stop.lat, targetZ, 0);
-            try { map.triggerRepaint(); } catch (_) {}
-          };
-          settle();
-          map.once("idle", settle);
-          setTimeout(settle, 800);
+          moveTraveler(stop.lng, stop.lat, pw.color);
+          setProgressTrail(progressCoordsThrough(0, 1, [stop.lng, stop.lat]), pw.color);
+          cameraTo(stop.lng, stop.lat, stop.zoom || 5.85, 420);
+          if (!play) scheduleFirstStopSettle(pw, stop);
         }
       }
       if (play) playJourneyFromCurrent();
     },
     focusStop(pathwayId, stopIdx) {
+      bumpCameraEpoch();
+      pauseSnapshot = null;
       pauseJourneyInternal(false);
       const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId);
       if (!pw) return;
@@ -1009,7 +1109,8 @@ export function createArchivalGlobe(host, opts) {
       const wp = pw.waypoints[clamped];
       if (wp) {
         moveTraveler(wp.lng, wp.lat, pw.color);
-        cameraTo(wp.lng, wp.lat, wp.zoom || 6.4, 640);
+        setProgressTrail(progressCoordsThrough(clamped, 1, [wp.lng, wp.lat]), pw.color);
+        cameraTo(wp.lng, wp.lat, wp.zoom || 6.4, 520);
         opts.onSelectWaypoint?.(pw, wp, clamped);
         emitJourney({ scrubbed: true });
       }
@@ -1017,8 +1118,9 @@ export function createArchivalGlobe(host, opts) {
     playJourney() {
       const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
       if (!pw) return;
-      if (activeStopIndex >= pw.waypoints.length - 1 && journeyMode === "dwell") {
+      if (activeStopIndex >= pw.waypoints.length - 1 && journeyMode === "dwell" && !pauseSnapshot) {
         activeStopIndex = 0;
+        pauseSnapshot = null;
       }
       playJourneyFromCurrent();
     },
@@ -1026,10 +1128,12 @@ export function createArchivalGlobe(host, opts) {
       pauseJourneyInternal(true);
     },
     replayJourney() {
+      bumpCameraEpoch();
+      pauseSnapshot = null;
       pauseJourneyInternal(false);
       activeStopIndex = 0;
       journeyMode = "dwell";
-      syncPathwaysOnMap(true);
+      syncPathwaysOnMap(false);
       playJourneyFromCurrent();
     },
     isJourneyPlaying() { return journeyPlaying; },
@@ -1044,11 +1148,15 @@ export function createArchivalGlobe(host, opts) {
         cameraTo(selected.lng, selected.lat, map.getZoom(), 420);
         return;
       }
+      // During travel, padding updates alone — do not yank camera to the from-stop.
+      if (journeyPlaying && journeyMode === "travel") return;
       const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
       const wp = pw?.waypoints?.[Math.max(0, activeStopIndex)];
       if (wp) cameraTo(wp.lng, wp.lat, map.getZoom(), 420);
     },
     fitPathway(pathwayId) {
+      bumpCameraEpoch();
+      pauseSnapshot = null;
       pauseJourneyInternal(false);
       const pw = PATHWAY_GEOMS.find((p) => p.id === pathwayId);
       if (!pw || !pw.waypoints.length) {
@@ -1057,19 +1165,22 @@ export function createArchivalGlobe(host, opts) {
       }
       activePathwayId = pw.id;
       activeStopIndex = 0;
+      journeyMode = "dwell";
       syncPathwaysOnMap(false);
       const first = pw.waypoints[0];
       cameraTo(first.lng, first.lat, first.zoom || 5.5, 760);
       emitJourney();
     },
     zoomBy(factor) {
-      if (!map) return;
+      if (!map || (journeyPlaying && journeyMode === "travel")) return;
       const z = Math.max(MIN_GLOBE_ZOOM, Math.min(MAX_GLOBE_ZOOM, map.getZoom() + Math.log2(factor)));
       map.easeTo({ zoom: z, duration: 260, padding: readPadding() });
     },
     getZoom() { return map ? map.getZoom() : initial.zoom; },
     destroy() {
       destroyed = true;
+      bumpCameraEpoch();
+      pauseSnapshot = null;
       pauseJourneyInternal(false);
       document.removeEventListener("visibilitychange", onVisibility);
       stopPulse();
@@ -1339,21 +1450,15 @@ export function createArchivalGlobe(host, opts) {
 
       buildMarkers(maplibregl);
       syncPathwaysOnMap(false);
-      // Jump to the first stop at its intended zoom once the style/tiles are idle (sharp, not mid-fly blur).
+      // Settle on the earliest stop once tiles are idle — cancelled if play/scrub starts.
       if (pathwaysEnabled) {
         const pw0 = PATHWAY_GEOMS.find((p) => p.id === activePathwayId) || PATHWAY_GEOMS[0];
         const wp0 = pw0?.waypoints?.[0];
         if (wp0) {
-          const targetZ = wp0.zoom || 5.85;
           moveTraveler(wp0.lng, wp0.lat, pw0.color);
-          const settle = () => {
-            if (destroyed || !map) return;
-            cameraTo(wp0.lng, wp0.lat, targetZ, 0);
-            try { map.triggerRepaint(); } catch (_) {}
-          };
-          map.once("idle", settle);
-          // Fallback if idle already fired before we subscribed.
-          setTimeout(settle, 900);
+          setProgressTrail(progressCoordsThrough(0, 1, [wp0.lng, wp0.lat]), pw0.color);
+          cameraTo(wp0.lng, wp0.lat, wp0.zoom || 5.85, 0);
+          scheduleFirstStopSettle(pw0, wp0);
         }
       }
       opts.onZoomChange?.(map.getZoom());
