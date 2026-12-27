@@ -3821,7 +3821,7 @@ html, body { font-size: 1rem; }
 .peek-card {
   position: fixed; z-index: 45;
   left: 10px; right: 10px;
-  bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
   max-width: 520px; margin: 0 auto;
   padding: 12px 14px 12px;
   border-radius: 20px;
@@ -3834,6 +3834,10 @@ html, body { font-size: 1rem; }
   pointer-events: none;
   transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
   font-family: var(--sans);
+  max-height: min(42vh, 320px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 .peek-card.visible { transform: translateY(0); opacity: 1; pointer-events: auto; }
 .peek-close {
@@ -3841,19 +3845,28 @@ html, body { font-size: 1rem; }
   width: 30px; height: 30px; border-radius: 50%;
   border: 0; background: rgba(31, 29, 26, 0.06);
   font-size: 1.25rem; line-height: 1; color: #5f5a50; cursor: pointer;
+  z-index: 2;
 }
-.peek-main { display: flex; align-items: center; gap: 11px; padding-right: 34px; }
+.peek-main { display: flex; align-items: center; gap: 11px; padding-right: 34px; flex: 0 0 auto; }
 .peek-text { min-width: 0; }
 .peek-badge { display: flex; align-items: center; gap: 6px; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #8a6a36; }
 .peek-name { font-family: var(--serif); font-size: 1.1875rem; line-height: 1.15; color: #1f1d1a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .peek-sub { font-size: 0.75rem; color: #6f6a60; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .peek-path {
-  display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; overflow-x: auto;
-  margin-top: 8px; font-size: 0.75rem; color: #6b5a3a; scrollbar-width: none;
+  display: flex; align-items: center; gap: 5px; flex-wrap: nowrap;
+  overflow-x: auto; overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  margin-top: 8px; padding: 2px 2px 6px;
+  font-size: 0.75rem; color: #6b5a3a;
+  scrollbar-width: thin;
+  flex: 0 0 auto;
+  max-width: 100%;
+  mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 18px), transparent 100%);
 }
-.peek-path span { white-space: nowrap; padding: 2px 7px; border-radius: 999px; background: rgba(197, 147, 56, 0.12); }
+.peek-path span { white-space: nowrap; padding: 2px 7px; border-radius: 999px; background: rgba(197, 147, 56, 0.12); flex: 0 0 auto; }
 .peek-path span.last { background: rgba(197, 147, 56, 0.32); font-weight: 600; color: #3a2f1c; }
-.peek-path i { font-style: normal; color: #b39a6a; }
+.peek-path i { font-style: normal; color: #b39a6a; flex: 0 0 auto; }
 .peek-actions { display: flex; gap: 8px; margin-top: 10px; }
 .peek-btn {
   flex: 1; padding: 10px 12px; border-radius: 12px;
@@ -6934,13 +6947,21 @@ body { font-size: 1rem; }
   border-color: rgba(28, 23, 18, 0.14);
 }
 
-/* Traveling blip — larger, clearly animated, above sheets */
+/* Traveling blip — larger, clearly animated, above dock + place sheets */
+.maplibregl-marker:has(.ml-traveler) {
+  z-index: 55 !important;
+}
 .ml-traveler {
   width: 34px;
   height: 34px;
   position: relative;
   pointer-events: none;
   z-index: 5;
+}
+/* HTML marker is halo-only; GeoJSON circle owns the blip on the route tip. */
+.ml-traveler.is-layer-synced .ml-traveler-core { opacity: 0; }
+.ml-traveler.is-layer-synced .ml-traveler-ring {
+  border-color: rgba(255, 253, 248, 0.55);
 }
 .ml-traveler-core {
   position: absolute;
@@ -7147,6 +7168,14 @@ body.gallery-v41 .family-pill {
     scrollbar-width: none;
   }
   body.gallery-v41 .family-dock::-webkit-scrollbar { display: none; }
+  body.gallery-v41 .peek-card {
+    bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (min-width: 761px) {
+  body.gallery-v41 .peek-card {
+    bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 /* Tree fit-back chip (gallery-visible) */
@@ -7182,13 +7211,34 @@ body.gallery-v41 .family-pill {
   gap: 10px !important;
 }
 .person-head-clean .person-identity {
-  position: relative;
-  align-items: flex-start;
-  gap: 12px;
+  position: relative !important;
+  align-items: flex-start !important;
+  gap: 12px !important;
+  padding-right: 72px !important;
+}
+.person-head-clean .person-identity-text {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  max-width: calc(100% - 4px);
+}
+.person-head-clean .person-name-row {
+  padding-right: 0;
+  max-width: 100%;
+}
+.person-head-clean .person-name {
+  max-width: 100%;
+  margin-right: 0 !important;
 }
 .person-head-clean .person-more {
-  margin-left: auto;
-  flex: 0 0 auto;
+  position: absolute !important;
+  top: 2px;
+  right: 0;
+  margin-left: 0 !important;
+  flex: 0 0 auto !important;
+  z-index: 2;
+}
+.person-head-clean .person-more > summary {
+  white-space: nowrap;
 }
 .person-more > summary {
   list-style: none;
@@ -7233,10 +7283,13 @@ body.gallery-v41 .family-pill {
   gap: 6px;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-  padding: 2px 0 4px;
+  scrollbar-width: thin;
+  padding: 2px 2px 6px;
+  mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 16px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 16px), transparent 100%);
 }
-.person-rel-strip::-webkit-scrollbar { display: none; }
+.person-rel-strip::-webkit-scrollbar { height: 3px; }
+.person-rel-chip { flex: 0 0 auto; }
 .person-rel-chip {
   flex: 0 0 auto;
   display: flex;

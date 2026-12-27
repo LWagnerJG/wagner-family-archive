@@ -1,5 +1,5 @@
 // Wagner Family Archive — Interactive Archival Web App (v14)
-import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=46";
+import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=50";
 import { ILLUSTRATED_STORIES } from "./stories.js?v=46";
 
 const state = {
@@ -391,13 +391,14 @@ computeAncestorPaths = function () {
 // ===== v19: readable deep-generation ribbons =====
 // Ring radii shared by layout + renderer so minimum arc widths match the drawn rings.
 function fanRadii(maxGen) {
-  const radii = [74];
+  const radii = [78];
   for (let g = 1; g <= maxGen; g++) {
     let rw;
-    if (maxGen <= 7) rw = g <= 2 ? 72 : g <= 4 ? 64 : g <= 6 ? 58 : 54;
-    else if (maxGen <= 11) rw = g <= 2 ? 62 : g <= 4 ? 56 : g <= 7 ? 48 : 38;
-    // v19: gently thicker outer populated rings so deep names read without 80x zoom
-    else rw = g <= 2 ? 54 : g <= 4 ? 46 : g <= 7 ? 36 : g <= 14 ? 27 : g <= 24 ? 23 : 21;
+    // Keep close generations thick and readable; compress outer rings so long
+    // branches don't dominate the default fit (outliers fade instead).
+    if (maxGen <= 7) rw = g <= 2 ? 76 : g <= 4 ? 66 : g <= 6 ? 56 : 48;
+    else if (maxGen <= 11) rw = g <= 2 ? 68 : g <= 4 ? 58 : g <= 7 ? 44 : 32;
+    else rw = g <= 2 ? 62 : g <= 4 ? 52 : g <= 7 ? 36 : g <= 14 ? 20 : g <= 24 ? 12 : 8;
     radii.push(radii[g - 1] + rw);
   }
   return radii;
@@ -1520,7 +1521,8 @@ function buildFanScene() {
   const wedges = [];
   const byPerson = new Map();
   const byGen = new Map();
-  const coreMaxGen = unified ? 8 : 10;
+  // Fit bbox covers only close gens so Luke/Nate stay large; outer rings fade instead of shrinking the wheel.
+  const coreMaxGen = unified ? 4 : 5;
   let coreX0 = cx - 72, coreY0 = cy - 72, coreX1 = cx + 72, coreY1 = cy + 72;
   let fullX0 = coreX0, fullY0 = coreY0, fullX1 = coreX1, fullY1 = coreY1;
 
@@ -1842,6 +1844,10 @@ function renderFanCanvas() {
     let alphaMul = 1;
     if (w.dimmed) alphaMul = 0.14;
     else if (hasLineage && !onPath) alphaMul = 0.36;
+    // Fade deep outer rings at the default fit so long branches don't dominate.
+    if (!onPath && !isTarget && !isHovered && w.gen > 8) {
+      alphaMul *= Math.max(0.16, 1 - (w.gen - 8) * 0.085);
+    }
 
     const baseOp = w.isCompiledOuter ? (w.fillOpacity * 0.72) : w.fillOpacity;
     const fillAlpha = (onPath || isTarget) ? Math.min(0.96, baseOp + 0.1) : (baseOp * alphaMul);
@@ -1890,20 +1896,21 @@ function renderFanCanvas() {
     }
 
     // Queue live crisp text for visible wedges meeting screen readability threshold.
-    // On phones, keep outer generations quieter to cut label collisions and edge clipping.
+    // Focused lineage always gets labels; outer gens stay quieter at the default fit.
     const sw = w.availW * s;
     const sh = w.availH * s;
     const nfs = w.nameFs * s;
     const scrCross = (w.isTangential ? w.ringThick : w.arcPx) * s;
     const scrAlong = (w.isTangential ? w.arcPx : w.ringThick) * s;
-    const mobileQuiet = window.innerWidth < 700 && w.gen > 5;
-    const closeGen = w.gen <= 4;
-    const crossNeed = closeGen ? 6 : mobileQuiet ? 11 : 7;
-    const alongNeed = closeGen ? 10 : mobileQuiet ? 18 : 12;
-    const swNeed = closeGen ? 18 : mobileQuiet ? 34 : 22;
-    const nfsNeed = closeGen ? 4.6 : mobileQuiet ? 6.4 : 5.2;
-    if ((w.gen <= 2 && nfs >= 3.0) || (scrCross >= crossNeed && scrAlong >= alongNeed && sw >= swNeed && sh >= 8 && nfs >= nfsNeed)) {
-      labelQueue.push({ w, alphaMul, sw, sh, nfs });
+    const forceLabel = onPath || isTarget || isHovered;
+    const mobileQuiet = window.innerWidth < 700 && w.gen > 5 && !forceLabel;
+    const closeGen = w.gen <= 4 || forceLabel;
+    const crossNeed = closeGen ? 5 : mobileQuiet ? 11 : 7;
+    const alongNeed = closeGen ? 8 : mobileQuiet ? 18 : 12;
+    const swNeed = closeGen ? 14 : mobileQuiet ? 34 : 22;
+    const nfsNeed = closeGen ? 3.8 : mobileQuiet ? 6.4 : 5.2;
+    if (forceLabel || (w.gen <= 2 && nfs >= 3.0) || (scrCross >= crossNeed && scrAlong >= alongNeed && sw >= swNeed && sh >= 7 && nfs >= nfsNeed)) {
+      labelQueue.push({ w, alphaMul: forceLabel ? Math.max(alphaMul, 0.9) : alphaMul, sw, sh, nfs, forceLabel });
     }
   }
 
@@ -1934,9 +1941,11 @@ function renderFanCanvas() {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (let i = 0; i < labelQueue.length; i++) {
-      const { w, alphaMul, sw, sh, nfs } = labelQueue[i];
+      const { w, alphaMul, sw, sh, nfs, forceLabel } = labelQueue[i];
       let nameOp = 0;
-      if (w.gen <= 2) {
+      if (forceLabel) {
+        nameOp = Math.min(1, Math.max(0.62, nfs / 5.5, sw / 28));
+      } else if (w.gen <= 2) {
         nameOp = 1;
       } else if (sw >= 24 && sh >= 8.5 && nfs >= 5.6) {
         nameOp = Math.min(1, (sw - 22) / 14, (sh - 8) / 6, (nfs - 5.2) / 3.0);
@@ -2814,11 +2823,12 @@ function fitTree(animate = false) {
   let h = scObj ? scObj.h : parseFloat(svg.dataset.h);
   let bx = 0, by = 0;
   if (scObj) {
-    // Fit the FULL wheel on phones so long outer branches don't clip under the dock or side edges.
+    // Fit the CORE (Luke/Nate + close gens) so names stay large. Outer rings compress
+    // in layout and fade at paint — never shrink the whole wheel to fit outliers.
     const isMobFit = window.innerWidth < 700;
-    const bb = (isMobFit ? (scObj.fullBBox || scObj.coreBBox) : (scObj.coreBBox || scObj.fullBBox));
+    const bb = scObj.coreBBox || scObj.fullBBox;
     if (bb && bb.width > 10 && bb.height > 10) {
-      const m = Math.max(bb.width, bb.height) * (isMobFit ? 0.06 : 0.04);
+      const m = Math.max(bb.width, bb.height) * (isMobFit ? 0.05 : 0.04);
       bx = bb.x - m; by = bb.y - m; w = bb.width + m * 2; h = bb.height + m * 2;
     }
   }
@@ -2841,7 +2851,7 @@ function fitTree(animate = false) {
   const padTop = topbarH + (isMob ? 14 : 16);
   const padBottom = dockH + (isMob ? 12 : 24);
   const padY = padTop + padBottom;
-  const sc = Math.min((vw - padX * 2) / w, (vh - padY) / h, isMob ? 0.92 : 1.15);
+  const sc = Math.min((vw - padX * 2) / w, (vh - padY) / h, isMob ? 1.35 : 1.45);
   const targetScale = Math.max(MIN_TREE_SCALE, sc);
   state.fitScale = targetScale;
   const targetTx = (vw - w * targetScale) / 2 - bx * targetScale;
@@ -3447,16 +3457,17 @@ function updateJourneyDockVisibility() {
 }
 
 function applyJourneyUi(payload) {
-  const stop = payload.stop || payload.travelingTo || null;
   const yearEl = document.getElementById("journey-year");
   const placeEl = document.getElementById("journey-place");
   const playBtn = document.getElementById("journey-play");
   const track = document.getElementById("journey-track");
   if (!yearEl || !placeEl) return;
 
-  const year = stop?.year || "—";
-  const place = stop?.name || "";
   const traveling = payload.mode === "travel" && payload.travelingTo;
+  // While traveling, show the NEXT stop's name + year. While dwelling, show the current stop.
+  const shown = traveling ? payload.travelingTo : (payload.stop || null);
+  const year = shown?.year || "—";
+  const place = shown?.name || "";
   yearEl.textContent = year;
   placeEl.textContent = traveling ? ("En route to " + place) : place;
   placeEl.classList.toggle("is-traveling", !!traveling);
@@ -4391,28 +4402,49 @@ function flyToPersonWedge(personId, dur = 680) {
   const px = w ? w.px : sc.cx;
   const py = w ? w.py : sc.cy;
   const fit = state.fitScale || 0.3;
-  // Zoom enough that gen 0–4 names stay readable on a phone.
-  let target = g === 0 ? fit * 2.1 : g <= 2 ? fit * 2.8 : g <= 4 ? fit * 3.6 : g <= 7 ? fit * 4.6 : g <= 11 ? fit * 5.4 : g <= 18 ? fit * 6.2 : fit * 7.0;
-  if (w && g > 0) {
-    const ringDim = Math.max(w.maxX - w.minX, w.maxY - w.minY);
-    if (ringDim > 0) {
-      const wantPx = Math.min(vw * (vw <= 700 ? 0.52 : 0.42), vw <= 700 ? 210 : 170);
-      const bySize = wantPx / ringDim;
-      target = Math.max(target * 0.75, Math.min(target * 1.35, bySize));
-    }
+
+  // Frame the focused person plus nearby lineage neighbors so names stay legible
+  // without leaving a mostly empty zoomed view.
+  let frameMinX = px, frameMaxX = px, frameMinY = py, frameMaxY = py;
+  const padBox = (box) => {
+    if (!box) return;
+    frameMinX = Math.min(frameMinX, box.minX);
+    frameMaxX = Math.max(frameMaxX, box.maxX);
+    frameMinY = Math.min(frameMinY, box.minY);
+    frameMaxY = Math.max(frameMaxY, box.maxY);
+  };
+  if (w) padBox(w);
+  if (state.lineageSet && state.lineageSet.size) {
+    state.lineageSet.forEach((id) => {
+      const lw = sc.byPerson.get(id);
+      if (!lw) return;
+      if (Math.abs((lw.gen || 0) - g) > 3) return;
+      padBox(lw);
+    });
   }
-  target = Math.min(MAX_TREE_SCALE, Math.max(fit * 1.35, target));
-  const anchorY = vh * (vw <= 700 ? 0.30 : 0.36);
+  // Also include children of the focused person when present on the fan.
+  if (w && Array.isArray(w.childIds)) {
+    w.childIds.forEach((cid) => padBox(sc.byPerson.get(cid)));
+  } else {
+    const kids = (byId.people.get(personId)?.children || []);
+    kids.slice(0, 6).forEach((cid) => padBox(sc.byPerson.get(cid)));
+  }
+
+  const frameW = Math.max(48, frameMaxX - frameMinX);
+  const frameH = Math.max(48, frameMaxY - frameMinY);
+  const usableW = vw * (vw <= 700 ? 0.82 : 0.58);
+  const usableH = vh * (vw <= 700 ? 0.46 : 0.52);
+  const byFrame = Math.min(usableW / frameW, usableH / frameH);
+  let target = Math.min(MAX_TREE_SCALE, Math.max(fit * 1.55, Math.min(byFrame * 0.9, fit * 7.5)));
+  if (g === 0) target = Math.max(target, fit * 2.0);
+
+  const midX = (frameMinX + frameMaxX) / 2;
+  const midY = (frameMinY + frameMaxY) / 2;
+  // Keep framed lineage in the open area above the peek card + family dock.
+  const anchorY = vh * (vw <= 700 ? 0.32 : 0.38);
   updateTreeBackChip(true);
-  let ox = 0, oy = 0;
-  if (g > 2) {
-    const vx = px - sc.cx, vy = py - sc.cy, vl = Math.hypot(vx, vy) || 1;
-    const push = Math.min(vw, vh) * 0.07;
-    ox = (-vx / vl) * push;
-    oy = (-vy / vl) * push;
-  }
   setActiveEraPill("");
-  animateTreeTo(vw / 2 + ox - px * target, anchorY + oy - py * target, target, dur);
+  animateTreeTo(vw / 2 - midX * target, anchorY - midY * target, target, dur);
   return true;
 }
 
