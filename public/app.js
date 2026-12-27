@@ -1,6 +1,6 @@
 // Wagner Family Archive — Interactive Archival Web App (v14)
-import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=44";
-import { ILLUSTRATED_STORIES } from "./stories.js?v=44";
+import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=45";
+import { ILLUSTRATED_STORIES } from "./stories.js?v=45";
 
 const state = {
   data: null,
@@ -640,7 +640,7 @@ function personAvatarHtml(p, sizeClass = "") {
 }
 
 async function init() {
-  const res = await fetch("/data/archive.json?v=44");
+  const res = await fetch("/data/archive.json?v=45");
   state.data = await res.json();
 
   state.data.branches.forEach((b) => byId.branches.set(b.id, b));
@@ -875,30 +875,9 @@ function render() {
 
 function renderContextControls() {
   const ctx = document.getElementById("context-controls");
-  if (state.view === "tree") {
-    ctx.innerHTML = [
-      '<div class="tree-hud-row">',
-      '  <div class="pill-segmented">',
-      '    <button class="seg-btn ' + (state.treeLayout === "fan" ? "active" : "") + '" data-layout="fan">Fan</button>',
-      '    <button class="seg-btn ' + (state.treeLayout === "pedigree" ? "active" : "") + '" data-layout="pedigree">Pedigree</button>',
-      '  </div>',
-      '</div>'
-    ].join("\n");
-    ctx.querySelectorAll("[data-layout]").forEach((b) => b.addEventListener("click", () => {
-      cancelTreeAnim();
-      stopTreeInertia();
-      state.dragging = false;
-      state.treeLayout = b.dataset.layout;
-      render();
-      if (state.treeLayout !== "fan") {
-        window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-      }
-    }));
-  } else {
-    // Places uses the compact journey dock inside the stage — no floating chrome-tc controls.
-    ctx.innerHTML = "";
-  }
-  ctx.hidden = !ctx.innerHTML.trim();
+  // Tree is the 360° wheel only (no Fan/Pedigree toggle). Places owns its dock.
+  ctx.innerHTML = "";
+  ctx.hidden = true;
 }
 
 function updateMobileZoomReset(show) {
@@ -987,10 +966,8 @@ function renderTreeView(autoFrame = true) {
     renderStoriesView();
     return;
   }
-  if (state.treeLayout === "pedigree" && window.innerWidth <= 768) {
-    renderMobilePedigreeView();
-    return;
-  }
+  // Tree is the 360° wheel — never fall back to the old mobile pedigree as default.
+  if (state.treeLayout !== "fan") state.treeLayout = "fan";
 
   const maxG = state.maxGen || 34;
   const earliest = state.data?.meta?.earliestYear || 1025;
@@ -1002,14 +979,19 @@ function renderTreeView(autoFrame = true) {
     stage.innerHTML = '<div class="tree-viewport fan-canvas-viewport" id="tree-viewport">'
       + '<canvas id="fan-canvas" class="fan-canvas"></canvas>'
       + '</div>'
-      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>';
+      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>'
+      + familyDockHtml();
     setupFanCanvasSize();
   } else {
-    state.fanScene = null;
-    stage.innerHTML = '<div class="tree-viewport" id="tree-viewport"><div class="tree-canvas-layer" id="tree-canvas-layer">'
-      + buildPedigreeSvg()
-      + '</div></div>'
-      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>';
+    // Tree is always the 360° wheel; pedigree path kept only as a non-default escape hatch.
+    state.treeLayout = "fan";
+    state.fanScene = buildFanScene();
+    stage.innerHTML = '<div class="tree-viewport fan-canvas-viewport" id="tree-viewport">'
+      + '<canvas id="fan-canvas" class="fan-canvas"></canvas>'
+      + '</div>'
+      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>'
+      + familyDockHtml();
+    setupFanCanvasSize();
   }
 
   // Cache semantic zoom label elements for 60fps zoom updates
@@ -1902,13 +1884,19 @@ function renderFanCanvas() {
       highlighted.push({ w, onPath, isTarget, isHovered });
     }
 
-    // Queue live crisp text for visible wedges meeting screen readability threshold
+    // Queue live crisp text for visible wedges meeting screen readability threshold.
+    // On phones, keep outer generations quieter to cut label collisions and edge clipping.
     const sw = w.availW * s;
     const sh = w.availH * s;
     const nfs = w.nameFs * s;
     const scrCross = (w.isTangential ? w.ringThick : w.arcPx) * s;
     const scrAlong = (w.isTangential ? w.arcPx : w.ringThick) * s;
-    if ((w.gen <= 2 && nfs >= 3.0) || (scrCross >= 7 && scrAlong >= 12 && sw >= 22 && sh >= 8 && nfs >= 5.2)) {
+    const mobileQuiet = window.innerWidth < 700 && w.gen > 6;
+    const crossNeed = mobileQuiet ? 11 : 7;
+    const alongNeed = mobileQuiet ? 18 : 12;
+    const swNeed = mobileQuiet ? 34 : 22;
+    const nfsNeed = mobileQuiet ? 6.4 : 5.2;
+    if ((w.gen <= 2 && nfs >= 3.0) || (scrCross >= crossNeed && scrAlong >= alongNeed && sw >= swNeed && sh >= 8 && nfs >= nfsNeed)) {
       labelQueue.push({ w, alphaMul, sw, sh, nfs });
     }
   }
@@ -2820,28 +2808,30 @@ function fitTree(animate = false) {
   let w = scObj ? scObj.w : parseFloat(svg.dataset.w);
   let h = scObj ? scObj.h : parseFloat(svg.dataset.h);
   let bx = 0, by = 0;
-  let coreFit = false;
   if (scObj) {
+    // Prefer a tighter core so the 360 wheel fits the phone without clipping hubs/labels.
     const bb = scObj.coreBBox || scObj.fullBBox;
     if (bb && bb.width > 10 && bb.height > 10) {
-      const m = Math.max(bb.width, bb.height) * 0.04;
+      const m = Math.max(bb.width, bb.height) * (window.innerWidth < 700 ? 0.02 : 0.04);
       bx = bb.x - m; by = bb.y - m; w = bb.width + m * 2; h = bb.height + m * 2;
-      coreFit = true;
     }
   }
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const isMob = vw < 700;
-  const fan = state.treeLayout === "fan";
-  const padX = isMob ? 8 : 52;
-  const padTop = isMob ? (fan ? 100 : 88) : 64;
-  const padBottom = isMob ? (coreFit ? 84 : 64) : 68; // v17: clear the bottom tab bar (family dock removed)
+  const topbar = document.querySelector(".topbar");
+  const topbarH = topbar ? topbar.getBoundingClientRect().height : (isMob ? 70 : 58);
+  const dock = document.getElementById("family-dock");
+  const dockH = dock && !dock.hidden ? Math.ceil(dock.getBoundingClientRect().height) + 12 : (isMob ? 64 : 24);
+  const padX = isMob ? 12 : 52;
+  const padTop = topbarH + (isMob ? 8 : 16);
+  const padBottom = dockH + (isMob ? 12 : 24);
   const padY = padTop + padBottom;
-  const sc = Math.min((vw - padX) / w, (vh - padY) / h, 1.15);
+  const sc = Math.min((vw - padX * 2) / w, (vh - padY) / h, isMob ? 1.05 : 1.15);
   const targetScale = Math.max(MIN_TREE_SCALE, sc);
   state.fitScale = targetScale;
   const targetTx = (vw - w * targetScale) / 2 - bx * targetScale;
-  const targetTy = padTop + (vh - padY - h * targetScale) * (isMob ? 0.5 : 0.48) - by * targetScale;
+  const targetTy = padTop + (vh - padY - h * targetScale) * 0.5 - by * targetScale;
   setActiveEraPill("full");
   if (animate) {
     animateTreeTo(targetTx, targetTy, targetScale, 320);
@@ -3326,9 +3316,12 @@ function renderPlacesView() {
       <div class="journey-dock" id="journey-dock" aria-label="Migration journey">
         <div class="journey-picker-row">
           <label class="journey-picker-label" for="journey-pathway">Pathway</label>
-          <select id="journey-pathway" class="journey-pathway-select" aria-label="Choose a migration pathway">
-            ${pathways.map((p) => `<option value="${esc(p.id)}" ${p.id === state.activePathwayId ? "selected" : ""}>${esc(p.label)} · ${esc(p.era)}</option>`).join("")}
-          </select>
+          <div class="journey-picker-shell">
+            <select id="journey-pathway" class="journey-pathway-select" aria-label="Choose a migration pathway">
+              ${pathways.map((p) => `<option value="${esc(p.id)}" ${p.id === state.activePathwayId ? "selected" : ""}>${esc(p.label)} · ${esc(p.era)}</option>`).join("")}
+            </select>
+            <span class="journey-picker-chev" aria-hidden="true">▾</span>
+          </div>
         </div>
         <div class="journey-readout">
           <div class="journey-year" id="journey-year">—</div>
@@ -3752,7 +3745,7 @@ function renderPersonDrawer() {
   const avatarHtml = personAvatarHtml(p);
 
   // Glowing Lineage Breadcrumb ("You → Mike → Glenda → Glen → …")
-  const trail = state.lineagePath.length ? state.lineagePath : getLineagePath(p.id);
+    const trail = state.lineagePath.length ? state.lineagePath : getLineagePath(p.id);
   const lineageCrumbHtml = trail.length > 1 ? `
     <div class="lineage-crumb-bar" aria-label="How we are related">
       <span class="lineage-crumb-label">Lineage</span>
@@ -3767,6 +3760,9 @@ function renderPersonDrawer() {
       </div>
     </div>
   ` : "";
+  const nickRaw = p.nickname ? String(p.nickname).trim() : "";
+  const nameAlreadyHasNick = !!(nickRaw && new RegExp("[\"“']" + nickRaw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[\"”']", "i").test(String(p.name || "")));
+  const nickDisplay = nickRaw && !nameAlreadyHasNick ? nickRaw : "";
 
   let tabContent = "";
   if (state.personTab === "story") {
@@ -3782,7 +3778,9 @@ function renderPersonDrawer() {
 
     const chipRow = (list, checkBridge = false) => list.map((r) => {
       const isThin = checkBridge && (byId.thinBridgeIds?.has(r.id) || (p.status === "documented" && (r.status === "compiled" || r.status === "tentative")));
-      return '<button class="dossier-chip ' + (isThin ? "is-thin-bridge" : "") + '" data-jump-person="' + r.id + '">' + esc(r.name) + (r.nickname ? ' <span class="chip-nick">“' + esc(r.nickname) + '”</span>' : "") + (isThin ? ' <span class="chip-bridge-tag">Thin bridge</span>' : "") + '</button>';
+      const nick = String(r.nickname || "").trim();
+      const nickInName = nick && new RegExp("[\"“']" + nick.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[\"”']", "i").test(String(r.name || ""));
+      return '<button class="dossier-chip ' + (isThin ? "is-thin-bridge" : "") + '" data-jump-person="' + r.id + '">' + esc(r.name) + (nick && !nickInName ? ' <span class="chip-nick">“' + esc(nick) + '”</span>' : "") + (isThin ? ' <span class="chip-bridge-tag">Thin bridge</span>' : "") + '</button>';
     }).join("");
     const partnerLbl = partners.length && partners.every((r) => r.sex === "M") ? "Fiancé" : partners.length && partners.every((r) => r.sex === "F") ? "Fiancée" : "Partner";
 
@@ -3826,13 +3824,14 @@ function renderPersonDrawer() {
       + '</div></section>' : "";
     const eraCtx = getEraContextForPerson(p);
     const eraHtml = eraCtx ? '<section class="person-era-strip" aria-label="In their lifetime"><div class="person-era-head"><span class="person-era-eyebrow">In Their Lifetime</span><span class="person-era-label">' + esc(eraCtx.label) + '</span></div><p class="person-era-text">' + esc(eraCtx.context) + '</p></section>' : "";
-    const popDualHtml = p.id === "p-steve-wagner" ? '<section class="pop-dual-card"><div class="dossier-section-eyebrow">Two Family Lines · Both Shown on the 360° Wheel</div><p class="pop-dual-copy">Steve “Pop” Wagner bridges two documented family lines — both displayed side by side on the 360° Wheel and Pedigree: <strong>January &amp; Sallady</strong> (Lawrence Edwin January &amp; Margaret Sallady) and <strong>Wagner &amp; Boyer</strong> (Alfred George Wagner &amp; Virginia Boyer Wagner), who raised him in Jasper.</p><div class="pop-dual-actions">'
-      + '<button class="pill pill-sm pop-focus-btn" data-focus-poplines="1" type="button">Focus Both Lines on 360° Wheel</button>'
+    const popDualHtml = p.id === "p-steve-wagner" ? '<section class="pop-dual-card"><div class="dossier-section-eyebrow">Two Family Lines · Both on the 360° Wheel</div><p class="pop-dual-copy">Steve “Pop” Wagner bridges two documented family lines — shown together in one unified tone: <strong>January &amp; Salladay</strong> (Lawrence Edwin January &amp; Margaret Salladay) and <strong>Wagner &amp; Boyer</strong> (Alfred George Wagner &amp; Virginia Boyer Wagner), who raised him in Jasper.</p><div class="pop-dual-actions">'
+      + '<button class="pill pill-sm pop-focus-btn" data-focus-poplines="1" type="button">Focus Both Lines</button>'
       + '<button class="dossier-chip" data-jump-person="p-lawrence-january" type="button">Lawrence January</button>'
-      + '<button class="dossier-chip" data-jump-person="p-sallady-mother" type="button">Margaret Sallady</button>'
+      + '<button class="dossier-chip" data-jump-person="p-sallady-mother" type="button">Margaret Salladay</button>'
       + '<button class="dossier-chip" data-jump-person="p-alfred-george-wagner" type="button">Alfred G. Wagner</button>'
       + '<button class="dossier-chip" data-jump-person="p-virginia-boyer-wagner" type="button">Virginia (Boyer) Wagner</button></div></section>' : "";
 
+    // Story tab: bio first, then relatives as chips, then stories — facts kept short (gen already in eyebrow).
     tabContent = `
       ${uniqueHtml}
       ${eraHtml}
@@ -3841,18 +3840,20 @@ function renderPersonDrawer() {
       <div class="dossier-bio">${esc(p.summary)}</div>
 
       <div class="fact-list dossier-fact-list">
-        <div class="fact-row"><span class="fact-label">Branch</span><span class="fact-val"><span class="fan-legend-dot" style="display:inline-block;margin-right:6px;background:${b.color}"></span>${esc(b.name)}</span></div>
-        <div class="fact-row"><span class="fact-label">Generation</span><span class="fact-val">Generation ${p.generation} · ${esc(p.relationship)}</span></div>
+        <div class="fact-row"><span class="fact-label">Branch</span><span class="fact-val"><span class="fan-legend-dot" style="display:inline-block;margin-right:6px;background:${b.color}"></span>${esc(b.shortName || b.name)}</span></div>
         ${!p.living && (p.birthDate || p.birthYear || birthPl) ? `<div class="fact-row"><span class="fact-label">Born</span><span class="fact-val">${esc(p.birthDate || p.birthYear || "")}${birthPl ? " · " + esc(birthPl.shortName) : ""}</span></div>` : ""}
         ${!p.living && (p.deathDate || p.deathYear || deathPl) ? `<div class="fact-row"><span class="fact-label">Died</span><span class="fact-val">${esc(p.deathDate || p.deathYear || "")}${deathPl ? " · " + esc(deathPl.shortName) : ""}</span></div>` : ""}
         ${!p.living && p.burialPlace ? `<div class="fact-row"><span class="fact-label">Burial</span><span class="fact-val">${esc(p.burialPlace)}</span></div>` : ""}
         ${linkedPlaces.length ? `<div class="fact-row"><span class="fact-label">Places</span><span class="fact-val">${esc(linkedPlaces.slice(0, 4).map((pl) => pl.shortName || pl.name).join(" · "))}</span></div>` : ""}
         ${p.physical ? `<div class="fact-row fact-row-physical"><span class="fact-label">Appearance</span><span class="fact-val"><strong>${esc(p.physical)}</strong>${p.physicalSource ? `<span class="fact-citation">${esc(p.physicalSource)}</span>` : ""}</span></div>` : ""}
-        ${parents.length ? `<div class="fact-row fact-row-chips"><span class="fact-label">Parents</span><span class="fact-val dossier-family-chips">${chipRow(parents, true)}</span></div>` : ""}
-        ${partners.length ? `<div class="fact-row fact-row-chips"><span class="fact-label">${partnerLbl}</span><span class="fact-val dossier-family-chips">${chipRow(partners)}</span></div>` : ""}
-        ${spouses.length ? `<div class="fact-row fact-row-chips"><span class="fact-label">Spouse${spouses.length > 1 ? "s" : ""}</span><span class="fact-val dossier-family-chips">${chipRow(spouses)}</span></div>` : ""}
-        ${children.length ? `<div class="fact-row fact-row-chips"><span class="fact-label">Children</span><span class="fact-val dossier-family-chips">${chipRow(children.slice(0, 6))}${children.length > 6 ? `<span class="dossier-chip-more">+${children.length - 6} more</span>` : ""}</span></div>` : ""}
       </div>
+
+      ${(parents.length || partners.length || spouses.length || children.length) ? '<div class="dossier-section-eyebrow">Family</div><div class="dossier-family-block">'
+        + (parents.length ? '<div class="dossier-rel-row"><span class="dossier-rel-label">Parents</span><div class="dossier-family-chips">' + chipRow(parents, true) + '</div></div>' : "")
+        + (partners.length ? '<div class="dossier-rel-row"><span class="dossier-rel-label">' + partnerLbl + '</span><div class="dossier-family-chips">' + chipRow(partners) + '</div></div>' : "")
+        + (spouses.length ? '<div class="dossier-rel-row"><span class="dossier-rel-label">Spouse' + (spouses.length > 1 ? "s" : "") + '</span><div class="dossier-family-chips">' + chipRow(spouses) + '</div></div>' : "")
+        + (children.length ? '<div class="dossier-rel-row"><span class="dossier-rel-label">Children</span><div class="dossier-family-chips">' + chipRow(children.slice(0, 8)) + (children.length > 8 ? '<span class="dossier-chip-more">+' + (children.length - 8) + ' more</span>' : "") + '</div></div>' : "")
+        + '</div>' : ""}
 
       ${storiesHtml}
 
@@ -3913,8 +3914,7 @@ function renderPersonDrawer() {
         ${avatarHtml}
         <div class="person-identity-text">
           <div class="drawer-eyebrow">${esc(eyebrowText)}</div>
-          <div class="person-name-row"><h2 class="person-name">${esc(p.name)}</h2>${p.nickname ? '<span class="person-nick-pill">“' + esc(p.nickname) + '”</span>' : ""}</div>
-          ${p.nickname ? '<div class="person-nickname">Known to the family as \u201C' + esc(p.nickname) + '\u201D</div>' : ""}
+          <div class="person-name-row"><h2 class="person-name">${esc(p.name)}</h2>${nickDisplay ? '<span class="person-nick-pill">“' + esc(nickDisplay) + '”</span>' : ""}</div>
           <div class="person-rel">${esc(p.relationship)}${dates ? " · " + esc(dates) : ""}</div>
         </div>
       </div>
@@ -3924,11 +3924,11 @@ function renderPersonDrawer() {
           ${statusBadgeHtml(p.status)}
           ${p.living ? '<span class="badge badge-living"><span class="badge-dot"></span>Living · Private</span>' : ""}
         </div>
-        ${true ? `<div class="person-action-pills">
+        <div class="person-action-pills">
           ${firstPlace ? '<button class="pill pill-sm" id="show-on-globe-btn">Globe</button>' : ""}
-          ${p.ahnen || byId.paths?.has(p.id) ? '<button class="pill pill-sm pill-lineage" id="show-in-tree-btn">Show lineage</button>' : ""}
+          ${p.ahnen || byId.paths?.has(p.id) ? '<button class="pill pill-sm pill-lineage" id="show-in-tree-btn">Show on Tree</button>' : ""}
           ${centerHereButtonHtml(p, "pill pill-sm pill-center")}
-        </div>` : ""}
+        </div>
       </div>
     </div>
     <div class="drawer-tabs">
@@ -3965,8 +3965,9 @@ function renderPersonDrawer() {
     closePerson(true);
     setTimeout(() => {
       applyLineageHighlight();
-      focusPersonInTree(targetId);
-    }, 60);
+      if (typeof flyToPersonWedge === "function") flyToPersonWedge(targetId);
+      else focusPersonInTree(targetId);
+    }, 80);
   });
   document.querySelector("#person-drawer-content [data-center-fan]")?.addEventListener("click", (e) => centerFanHere(e.currentTarget.dataset.centerFan));
   document.querySelector("#person-drawer-content [data-back-full]")?.addEventListener("click", () => { closePerson(false); backToFullFamily(); });
@@ -4188,10 +4189,13 @@ function renderSearchResults(q) {
   if (ppl.length) {
     html += `<div class="search-group-label">${term ? "People · " + ppl.length : "Jump to"}</div>` + ppl.map((p) => {
       const onFan = byId.paths.has(p.id) || p.id === "p-nate-wagner";
+      const nick = p.nickname ? "“" + p.nickname + "”" : "";
+      const branch = getBranch(p.branch);
+      const subBits = [nick, lifespan(p), branch.shortName || branch.name].filter(Boolean);
       return `
       <button class="search-item search-person" data-sp="${p.id}">
-        <span class="si-dot" style="background:${getBranch(p.branch).color}"></span>
-        <div class="si-body"><div class="si-title">${esc(p.name)}</div><div class="si-sub"><span>${esc(lifespan(p) || "")}</span><span class="si-badge">${esc(relationshipBadge(p.id))}</span></div></div>
+        <span class="si-dot" style="background:${branch.color}"></span>
+        <div class="si-body"><div class="si-title">${esc(p.name)}</div><div class="si-sub">${esc(subBits.join(" · "))}</div></div>
         <span class="si-go" aria-hidden="true">${onFan ? "◎" : "›"}</span>
       </button>`;
     }).join("");
@@ -4731,18 +4735,31 @@ function renderChronicleView() {
     if (it.kind === "story") {
       const prose = it.summary.length > 260 ? it.summary.slice(0, 248).replace(/\s+\S*$/, "") + "…" : it.summary;
       const yearStamp = it.year ? (it.year < 1000 ? it.year + " AD" : String(it.year)) : (it.dateLabel || "");
+      const dateLabel = String(it.dateLabel || "").trim();
+      const eraLabel = String(it.eraLabel || "").trim();
+      const eraHasDate = !!(dateLabel && eraLabel && eraLabel.toLowerCase().includes(dateLabel.toLowerCase()));
+      const eraHasYear = !!(yearStamp && eraLabel && eraLabel.includes(String(it.year || yearStamp).replace(/\s*AD$/i, "")));
+      const dateDupesStamp = !dateLabel || dateLabel === yearStamp || dateLabel === String(it.year || "") || eraHasDate;
+      const eraDupesDate = !eraLabel || eraLabel === dateLabel || eraLabel === yearStamp || eraHasDate || eraHasYear;
+      // Prefer a single date signal: banner year stamp, then avoid repeating it in meta.
       const mediaHtml = it.image
         ? '<div class="chr-story-media"' + (it.imageSourceId ? ' data-open-source="' + esc(it.imageSourceId) + '"' : "") + '><img src="' + esc(it.image) + '" alt="' + esc(it.title) + '" loading="lazy" decoding="async" /><span class="chr-year-stamp">' + esc(yearStamp) + '</span></div>'
-        : '<div class="chr-story-svg-banner" data-open-story="' + esc(it.id) + '">' + storyThemeSvg(it._theme, b.color, yearStamp, it.eraLabel || it.dateLabel) + '</div>';
+        : '<div class="chr-story-svg-banner" data-open-story="' + esc(it.id) + '">' + storyThemeSvg(it._theme, b.color, yearStamp, "") + '</div>';
       const pips = it._wildTier === "wildest" ? 3 : it._wildTier === "notable" ? 2 : 1;
       const pipHtml = '<span class="chr-wild-pips tier-' + it._wildTier + '" title="' + (pips === 3 ? "Wildest" : pips === 2 ? "Notable" : "Roots") + '">' + Array.from({ length: 3 }, (_, i) => '<i class="' + (i < pips ? "on" : "") + '"></i>').join("") + '</span>';
+      // Soft place/era line without repeating the year already on the banner.
+      let eraMeta = "";
+      if (eraLabel && !eraDupesDate) eraMeta = eraLabel;
+      else if (eraLabel && (eraHasDate || eraHasYear)) {
+        eraMeta = eraLabel.replace(dateLabel, "").replace(String(it.year || ""), "").replace(/[,·\-–—]+\s*$/g, "").replace(/^\s*[,·\-–—]+\s*/, "").trim();
+      }
       return [
         '<article class="chr-story-card" data-chronicle-id="' + esc(it.id) + '" style="--chr-accent:' + b.color + '">',
         mediaHtml,
         '<div class="chr-story-inner">',
         '  <div class="chr-meta-row">',
-        '    <span class="chr-date-pill">' + esc(it.dateLabel || yearStamp) + '</span>',
-        (it.eraLabel ? '    <span class="chr-era-tag">' + esc(it.eraLabel) + '</span>' : ""),
+        (!dateDupesStamp ? '    <span class="chr-date-pill">' + esc(dateLabel) + '</span>' : ""),
+        (eraMeta ? '    <span class="chr-era-tag">' + esc(eraMeta) + '</span>' : ""),
         (it.readingMinutes ? '    <span class="chr-read-tag">' + it.readingMinutes + ' min</span>' : ""),
         '    <span class="chr-branch-tag"><span class="chr-bdot" style="background:' + b.color + '"></span>' + esc(b.shortName || b.name) + '</span>',
         pipHtml,
@@ -4783,15 +4800,6 @@ function renderChronicleView() {
     '</button>'
   ].join("")).join("");
 
-  const branchRowHtml = state.branch === "all" ? '<div class="chr-branch-row" aria-label="Filter by family line">' + CHRONICLE_BRANCH_FILTERS.map((bf) =>
-    '<button class="chr-pill' + (state.chronicleBranch === bf.id ? " active" : "") + '" data-cbranch="' + bf.id + '"><span class="chr-bdot" style="background:' + bf.color + '"></span>' + esc(bf.label) + '</button>'
-  ).join("") + '</div>' : "";
-
-  const eraPillsHtml = '<button class="chr-era-pill' + (state.chronicleEra === "all" ? " active" : "") + '" data-cera="all">All Eras <span>' + kindFiltered.length + '</span></button>' +
-    CHRONICLE_ERAS.map((e) =>
-      '<button class="chr-era-pill' + (state.chronicleEra === e.id ? " active" : "") + '" data-cera="' + e.id + '"' + (eraCounts[e.id] === 0 ? " disabled" : "") + '>' + esc(e.label) + ' <span>' + eraCounts[e.id] + '</span></button>'
-    ).join("");
-
   // v31: render only the first CHR_FIRST entries up front; the rest stream in as the reader scrolls.
   const chrFlat = [];
   groups.forEach((g) => g.items.forEach((it) => chrFlat.push({ g, it })));
@@ -4817,37 +4825,28 @@ function renderChronicleView() {
     '<div class="chronicle-view">',
     '  <header class="chr-masthead">',
     '    <div class="view-eyebrow">Family Chronicle · ' + (state.data.meta.earliestYear || 580) + ' – Present</div>',
-    '    <h1 class="chr-title">Stories &amp; Milestones</h1>',
-    '    <p class="chr-sub">' + ILLUSTRATED_STORIES.length + ' illustrated chapters · ' + storyCount + ' archive stories · ' + milestoneCount + ' chronological milestones — audited and woven into one unbroken family record.</p>',
+    '    <h1 class="chr-title">Stories</h1>',
+    '    <p class="chr-sub">' + storyCount + ' stories · ' + milestoneCount + ' milestones · from the illustrated chapters to the archive record.</p>',
     '  </header>',
     '  <section class="chr-chapters-sec" aria-label="Illustrated feature chapters">',
-    '    <div class="chr-sec-head"><span class="chr-sec-eyebrow">Illustrated Feature Chapters</span><span class="chr-sec-hint">Tap a chapter to read</span></div>',
+    '    <div class="chr-sec-head"><span class="chr-sec-eyebrow">Feature Chapters</span><span class="chr-sec-hint">Tap to read</span></div>',
     '    <div class="chr-chapters-rail">' + shelfHtml + '</div>',
     openChapterHtml,
     '  </section>',
-    '  <div class="chr-controls" id="chr-controls">',
-    '    <div class="chr-controls-row1">',
-    '      <div class="pill-segmented chr-kind-seg" role="tablist" aria-label="Filter entry type">',
-    '        <button class="seg-btn' + (state.chronicleKind === "all" ? " active" : "") + '" data-ckind="all">All (' + branchFiltered.length + ')</button>',
-    '        <button class="seg-btn' + (state.chronicleKind === "story" ? " active" : "") + '" data-ckind="story">Stories (' + storyCount + ')</button>',
-    '        <button class="seg-btn' + (state.chronicleKind === "milestone" ? " active" : "") + '" data-ckind="milestone">Milestones (' + milestoneCount + ')</button>',
-    '      </div>',
-    branchRowHtml,
+    '  <div class="chr-controls chr-controls-single" id="chr-controls">',
+    '    <div class="chr-filter-bar chr-filter-one-row" role="toolbar" aria-label="Filter and sort stories">',
+    '      <button class="chr-wild-pill' + (state.chronicleWildness === "all" && state.chronicleKind === "all" ? " active" : "") + '" data-cwild="all" type="button">All</button>',
+    '      <button class="chr-wild-pill' + (state.chronicleWildness === "wildest" ? " active" : "") + '" data-cwild="wildest" type="button">Wildest</button>',
+    '      <button class="chr-wild-pill' + (state.chronicleWildness === "notable" ? " active" : "") + '" data-cwild="notable" type="button">Notable</button>',
+    '      <button class="chr-wild-pill' + (state.chronicleWildness === "roots" ? " active" : "") + '" data-cwild="roots" type="button">Roots</button>',
+    '      <span class="chr-filter-sep" aria-hidden="true"></span>',
+    '      <button class="chr-sort-btn' + (state.chronicleSort === "wildest" ? " active" : "") + '" data-csort="wildest" type="button">Wildest first</button>',
+    '      <button class="chr-sort-btn' + (state.chronicleSort === "newest" ? " active" : "") + '" data-csort="newest" type="button">Newest</button>',
+    '      <button class="chr-sort-btn' + (state.chronicleSort === "oldest" ? " active" : "") + '" data-csort="oldest" type="button">Oldest</button>',
+    '      <span class="chr-filter-sep" aria-hidden="true"></span>',
+    '      <button class="chr-sort-btn' + (state.chronicleKind === "story" ? " active" : "") + '" data-ckind="story" type="button">Stories</button>',
+    '      <button class="chr-sort-btn' + (state.chronicleKind === "milestone" ? " active" : "") + '" data-ckind="milestone" type="button">Milestones</button>',
     '    </div>',
-    '    <div class="chr-filter-bar">',
-    '      <div class="chr-wild-pills" role="tablist" aria-label="Filter by intensity">',
-    '        <button class="chr-wild-pill' + (state.chronicleWildness === "all" ? " active" : "") + '" data-cwild="all">All</button>',
-    '        <button class="chr-wild-pill' + (state.chronicleWildness === "wildest" ? " active" : "") + '" data-cwild="wildest"><span class="wp-pips"><i></i><i></i><i></i></span>Wildest (' + wildCounts.wildest + ')</button>',
-    '        <button class="chr-wild-pill' + (state.chronicleWildness === "notable" ? " active" : "") + '" data-cwild="notable"><span class="wp-pips"><i></i><i></i></span>Notable</button>',
-    '        <button class="chr-wild-pill' + (state.chronicleWildness === "roots" ? " active" : "") + '" data-cwild="roots"><span class="wp-pips"><i></i></span>Roots</button>',
-    '      </div>',
-    '      <div class="chr-sort-pills" role="tablist" aria-label="Sort stories">',
-    '        <button class="chr-sort-btn' + (state.chronicleSort === "wildest" ? " active" : "") + '" data-csort="wildest">Wildest First</button>',
-    '        <button class="chr-sort-btn' + (state.chronicleSort === "newest" ? " active" : "") + '" data-csort="newest">Newest</button>',
-    '        <button class="chr-sort-btn' + (state.chronicleSort === "oldest" ? " active" : "") + '" data-csort="oldest">Oldest</button>',
-    '      </div>',
-    '    </div>',
-    '    <div class="chr-era-row" aria-label="Filter by era">' + eraPillsHtml + '</div>',
     '  </div>',
     '  <div class="chr-feed" id="chr-feed">' + feedHtml + (chrFlat.length > CHR_FIRST ? '<div class="prog-sentinel" id="chr-sentinel" aria-hidden="true"></div>' : '') + '</div>',
     '</div>'
@@ -4893,28 +4892,25 @@ function renderChronicleView() {
   });
 
   stage.querySelectorAll("[data-ckind]").forEach((b) => b.addEventListener("click", () => {
-    state.chronicleKind = b.dataset.ckind;
+    const next = b.dataset.ckind;
+    state.chronicleKind = state.chronicleKind === next ? "all" : next;
     renderChronicleView();
   }));
-  stage.querySelectorAll("[data-cbranch]").forEach((b) => b.addEventListener("click", () => {
-    state.chronicleBranch = b.dataset.cbranch;
+  stage.querySelectorAll("[data-cwild]").forEach((b) => b.addEventListener("click", () => {
+    state.chronicleWildness = b.dataset.cwild;
+    if (b.dataset.cwild !== "all") state.chronicleKind = "all";
     renderChronicleView();
   }));
-  stage.querySelectorAll("[data-cwild]").forEach((b) => b.addEventListener("click", () => { state.chronicleWildness = b.dataset.cwild; renderChronicleView(); }));
-  stage.querySelectorAll("[data-csort]").forEach((b) => b.addEventListener("click", () => { state.chronicleSort = b.dataset.csort; renderChronicleView(); }));
-  stage.querySelectorAll("[data-cera]").forEach((b) => b.addEventListener("click", () => {
-    state.chronicleEra = b.dataset.cera;
+  stage.querySelectorAll("[data-csort]").forEach((b) => b.addEventListener("click", () => {
+    state.chronicleSort = b.dataset.csort;
     renderChronicleView();
-    const ctrl = document.getElementById("chr-controls");
-    if (ctrl) {
-      const y = ctrl.getBoundingClientRect().top + window.scrollY - 62;
-      if (window.scrollY > y) window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
-    }
   }));
   document.getElementById("chr-reset-filters")?.addEventListener("click", () => {
     state.chronicleKind = "all";
     state.chronicleEra = "all";
     state.chronicleBranch = "all";
+    state.chronicleWildness = "all";
+    state.chronicleSort = "wildest";
     renderChronicleView();
   });
 
@@ -5243,9 +5239,19 @@ function renderStoryReader() {
   const paras = String(st.body || st.summary || "").split(/\n\n+/).map((s) => s.trim()).filter(Boolean);
   const peopleChips = (st.people || []).map((pid) => byId.people.get(pid)).filter(Boolean)
     .map((p) => '<button class="dossier-chip" data-sr-person="' + p.id + '">' + esc(p.name) + (p.nickname ? ' <span class="chip-nick">“' + esc(p.nickname) + '”</span>' : "") + '</button>').join("");
+  const dateLabel = String(st.dateLabel || "").trim();
+  const eraLabel = String(st.eraLabel || "").trim();
+  const eraHasDate = !!(dateLabel && eraLabel && eraLabel.toLowerCase().includes(dateLabel.toLowerCase()));
+  const eraHasYear = !!(yearStamp && eraLabel && eraLabel.includes(String(st.year || yearStamp).replace(/\s*AD$/i, "")));
+  const dateDupesStamp = !dateLabel || dateLabel === yearStamp || dateLabel === String(st.year || "") || eraHasDate;
+  let eraMeta = "";
+  if (eraLabel && !(eraLabel === dateLabel || eraLabel === yearStamp || eraHasDate || eraHasYear)) eraMeta = eraLabel;
+  else if (eraLabel && (eraHasDate || eraHasYear)) {
+    eraMeta = eraLabel.replace(dateLabel, "").replace(String(st.year || ""), "").replace(/[,·\-–—]+\s*$/g, "").replace(/^\s*[,·\-–—]+\s*/, "").trim();
+  }
   host.innerHTML = heroHtml + '<div class="sr-body"><div class="sr-pills">'
-    + (yearStamp ? '<span class="chr-date-pill">' + esc(st.dateLabel || yearStamp) + '</span>' : "")
-    + (st.eraLabel ? '<span class="chr-era-tag">' + esc(st.eraLabel) + '</span>' : "")
+    + (!dateDupesStamp ? '<span class="chr-date-pill">' + esc(dateLabel) + '</span>' : "")
+    + (eraMeta ? '<span class="chr-era-tag">' + esc(eraMeta) + '</span>' : "")
     + (st.readingMinutes ? '<span class="chr-read-tag">' + st.readingMinutes + ' min read</span>' : "")
     + '<span class="chr-branch-tag"><span class="chr-bdot" style="background:' + b.color + '"></span>' + esc(b.shortName || b.name) + '</span></div>'
     + '<h2 class="sr-title">' + esc(st.title) + '</h2>'
@@ -5253,8 +5259,8 @@ function renderStoryReader() {
     + (st.uniqueHook ? '<div class="sr-unique-box"><div class="sr-box-eyebrow">What Makes This Unique</div><p>' + esc(st.uniqueHook) + '</p></div>' : "")
     + (st.historicalContext ? '<div class="sr-context-box"><div class="sr-box-eyebrow">Historical Context</div><p>' + esc(st.historicalContext) + '</p></div>' : "")
     + '<div class="sr-prose">' + paras.map((para) => '<p>' + esc(para) + '</p>').join("") + '</div>'
-    + (peopleChips ? '<div class="sr-section"><div class="dossier-section-eyebrow">Featured Family Members</div><div class="chip-row">' + peopleChips + '</div></div>' : "")
-    + (srcs.length ? '<div class="sr-section"><div class="dossier-section-eyebrow">Archival Sources (' + srcs.length + ')</div><div class="chip-row">' + srcs.map((s) => '<button class="chip archive-story-src" data-sr-source="' + s.id + '">' + esc(s.title) + '</button>').join("") + '</div></div>' : "")
+    + (peopleChips ? '<div class="sr-section"><div class="dossier-section-eyebrow">People in this story</div><div class="chip-row">' + peopleChips + '</div></div>' : "")
+    + (srcs.length ? '<div class="sr-section"><div class="dossier-section-eyebrow">Sources (' + srcs.length + ')</div><div class="chip-row">' + srcs.map((s) => '<button class="chip archive-story-src" data-sr-source="' + s.id + '">' + esc(s.title) + '</button>').join("") + '</div></div>' : "")
     + '</div>';
   document.getElementById("sr-close")?.addEventListener("click", closeStoryReader);
   host.querySelectorAll("[data-sr-person]").forEach((b) => b.addEventListener("click", () => { closeStoryReader(); openPerson(b.dataset.srPerson, "story"); }));

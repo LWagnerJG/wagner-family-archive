@@ -545,10 +545,19 @@ export function createArchivalGlobe(host, opts) {
       .addTo(map);
   }
 
-  function moveTraveler(lon, lat, color) {
+  let _labelLayoutAt = 0;
+  function moveTraveler(lon, lat, color, relayout = true) {
     ensureTraveler(color);
     if (travelerMarker) travelerMarker.setLngLat([lon, lat]);
     setPulsePoint(lon, lat, color);
+    // Keep place labels clear of the blip; throttle during travel frames.
+    if (relayout) {
+      const now = performance.now();
+      if (now - _labelLayoutAt > 120) {
+        _labelLayoutAt = now;
+        layoutLabels();
+      }
+    }
   }
 
   function clearTraveler() {
@@ -774,9 +783,10 @@ export function createArchivalGlobe(host, opts) {
         + (isThin ? " is-thin-bridge" : isFam ? " is-family-link" : "");
       el.style.setProperty("--wp-c", isThin ? "#D97706" : pw.color);
       el.setAttribute("aria-label", wp.name + " (" + wp.year + ")");
-      // Compact markers: number only; active stop gets a short year chip so the dock can stay small
-      el.innerHTML = '<span class="ml-wp-num">' + (idx + 1) + '</span>'
-        + (isActive ? '<span class="ml-wp-tag"><em>' + escapeHtml(wp.year) + '</em></span>' : "");
+      // Number-only markers — year lives in the journey dock so it never collides with the traveler blip.
+      // Hide the active stop's number; the traveler blip owns that point.
+      el.innerHTML = isActive ? "" : '<span class="ml-wp-num">' + (idx + 1) + '</span>';
+      if (isActive) el.style.opacity = "0";
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
         api.focusStop(pw.id, idx);
@@ -867,13 +877,15 @@ export function createArchivalGlobe(host, opts) {
     refreshPadding(recenter = true) {
       readPadding();
       if (!recenter || !map) return;
+      // Prefer an open place pin so the sheet never covers the selection.
+      const selected = stateSelectedCenter();
+      if (selected) {
+        cameraTo(selected.lng, selected.lat, map.getZoom(), 420);
+        return;
+      }
       const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
       const wp = pw?.waypoints?.[Math.max(0, activeStopIndex)];
       if (wp) cameraTo(wp.lng, wp.lat, map.getZoom(), 420);
-      else if (stateSelectedCenter()) {
-        const c = stateSelectedCenter();
-        cameraTo(c.lng, c.lat, map.getZoom(), 420);
-      }
     },
     fitPathway(pathwayId) {
       pauseJourneyInternal(false);
@@ -1133,13 +1145,14 @@ export function createArchivalGlobe(host, opts) {
       const color = opts.getPlaceColor(pl);
       const isSel = selId === pl.id;
       const r = count >= 8 ? 6.5 : count >= 3 ? 5.2 : 4.2;
+      const label = shortPinLabel(pl);
       const el = document.createElement("button");
       el.type = "button";
       el.className = "ml-pin" + (isSel ? " is-selected" : "");
       el.setAttribute("aria-label", pl.name);
       el.style.setProperty("--pin-c", color);
       el.style.setProperty("--pin-r", r + "px");
-      el.innerHTML = '<span class="ml-pin-dot"></span><span class="ml-pin-lbl">' + escapeHtml(pl.shortName || pl.name) + "</span>";
+      el.innerHTML = '<span class="ml-pin-dot"></span><span class="ml-pin-label">' + escapeHtml(label) + "</span>";
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
         selectPlace(pl, count);
@@ -1147,9 +1160,22 @@ export function createArchivalGlobe(host, opts) {
       const marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([pl.lng, pl.lat]).addTo(map);
       marker._pl = pl;
       marker._count = count;
+      marker._label = label;
       markers.push(marker);
     }
     layoutLabels();
+  }
+
+  function shortPinLabel(pl) {
+    const raw = String(pl.shortName || pl.name || "").trim();
+    // Keep Jasper-area labels short so Fairview / Jasper don't stack into one blob.
+    if (/jasper/i.test(raw)) {
+      if (/fairview/i.test(raw)) return "Fairview";
+      if (/cemetery|cem\./i.test(raw)) return "Cemetery";
+      return "Jasper";
+    }
+    if (raw.length > 18) return raw.slice(0, 16).replace(/\s+\S*$/, "") + "…";
+    return raw;
   }
 
   function selectPlace(pl, count) {
@@ -1182,6 +1208,15 @@ export function createArchivalGlobe(host, opts) {
     if (!map) return;
     const z = map.getZoom();
     const w = container.clientWidth, h = container.clientHeight;
+    const pad = readPadding();
+    // Clear a halo around the traveler so place labels never cover the blip.
+    let travelerPt = null;
+    if (travelerMarker && pathwaysEnabled) {
+      try {
+        const ll = travelerMarker.getLngLat();
+        travelerPt = map.project([ll.lng, ll.lat]);
+      } catch (_) { travelerPt = null; }
+    }
     const ranked = markers.map((m) => {
       const p = map.project([m._pl.lng, m._pl.lat]);
       const sel = m.getElement().classList.contains("is-selected");
@@ -1190,19 +1225,48 @@ export function createArchivalGlobe(host, opts) {
 
     const boxes = [];
     for (const item of ranked) {
-      const lbl = item.m.getElement().querySelector(".ml-pin-lbl");
+      const el = item.m.getElement();
+      const lbl = el.querySelector(".ml-pin-label, .ml-pin-lbl");
       if (!lbl) continue;
       if (item.x < -30 || item.x > w + 30 || item.y < -30 || item.y > h + 30) {
         lbl.style.opacity = "0";
         continue;
       }
-      if (pathwaysEnabled && !item.sel && z < 7.5) {
+      // Keep labels out of the covered top/bottom UI bands.
+      if (item.y < pad.top + 8 || item.y > h - pad.bottom - 8) {
         lbl.style.opacity = "0";
         continue;
       }
-      const allow = item.sel || (z >= 7) || (z >= 4.2 && item.count >= 2) || (z >= 2.2 && item.count >= 4) || item.count >= 8;
+      if (travelerPt && Math.hypot(item.x - travelerPt.x, item.y - travelerPt.y) < 46) {
+        // Selected pin near traveler: shift label above so it stays readable without covering the blip.
+        if (item.sel) {
+          lbl.style.left = "50%";
+          lbl.style.top = "auto";
+          lbl.style.bottom = "calc(100% + 6px)";
+          lbl.style.transform = "translateX(-50%)";
+        } else {
+          lbl.style.opacity = "0";
+          continue;
+        }
+      } else {
+        lbl.style.left = "calc(50% + 9px)";
+        lbl.style.top = "50%";
+        lbl.style.bottom = "auto";
+        lbl.style.transform = "translateY(-50%)";
+      }
+      if (pathwaysEnabled && !item.sel && z < 8.2) {
+        lbl.style.opacity = "0";
+        continue;
+      }
+      const allow = item.sel || (z >= 7.4) || (z >= 5 && item.count >= 3) || (z >= 3 && item.count >= 6) || item.count >= 10;
       if (!allow) { lbl.style.opacity = "0"; continue; }
-      const box = { x0: item.x - 42, y0: item.y - 22, x1: item.x + 42, y1: item.y + 4 };
+      // Measure real label width so nearby Jasper-area names don't stack.
+      const lw = Math.max(36, Math.min(140, lbl.offsetWidth || ((item.m._label || "").length * 6.2)));
+      const lh = 16;
+      const above = lbl.style.bottom && lbl.style.bottom !== "auto";
+      const box = above
+        ? { x0: item.x - lw / 2 - 4, y0: item.y - lh - 18, x1: item.x + lw / 2 + 4, y1: item.y - 4 }
+        : { x0: item.x - 8, y0: item.y - lh - 6, x1: item.x + lw + 8, y1: item.y + 6 };
       const collides = !item.sel && boxes.some((b) => !(box.x1 < b.x0 || box.x0 > b.x1 || box.y1 < b.y0 || box.y0 > b.y1));
       if (collides) { lbl.style.opacity = "0"; continue; }
       boxes.push(box);
