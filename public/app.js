@@ -1,5 +1,5 @@
 // Wagner Family Archive — Interactive Archival Web App (v14)
-import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=62";
+import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=63";
 import { ILLUSTRATED_STORIES } from "./stories.js?v=46";
 
 const state = {
@@ -947,7 +947,7 @@ function personExtraPhotosHtml(p, excludeUrl = "") {
 }
 
 async function init() {
-  const res = await fetch("/data/archive.json?v=62");
+  const res = await fetch("/data/archive.json?v=63");
   state.data = await res.json();
 
   state.data.branches.forEach((b) => byId.branches.set(b.id, b));
@@ -1289,8 +1289,7 @@ function renderTreeView(autoFrame = true) {
     stage.innerHTML = '<div class="tree-viewport fan-canvas-viewport" id="tree-viewport">'
       + '<canvas id="fan-canvas" class="fan-canvas"></canvas>'
       + '</div>'
-      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>'
-      + familyDockHtml();
+      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>';
     setupFanCanvasSize();
   } else {
     // Tree is always the 360° wheel; pedigree path kept only as a non-default escape hatch.
@@ -1299,8 +1298,7 @@ function renderTreeView(autoFrame = true) {
     stage.innerHTML = '<div class="tree-viewport fan-canvas-viewport" id="tree-viewport">'
       + '<canvas id="fan-canvas" class="fan-canvas"></canvas>'
       + '</div>'
-      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>'
-      + familyDockHtml();
+      + '<div class="fan-legend fan-legend-corner">' + legendHtml + '</div>';
     setupFanCanvasSize();
   }
 
@@ -1326,12 +1324,11 @@ function renderTreeView(autoFrame = true) {
   });
 
   bindTreeInteractions();
-  bindFamilyDock(stage);
   applyLineageHighlight();
   if (autoFrame) {
     state.activeEra = "full";
     fitTree(false);
-    // Refit after dock/topbar layout so the full wheel clears the family dock on phones.
+    // Refit after topbar layout so the wheel uses the reclaimed bottom space.
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (state.view === "tree" && state.treeLayout === "fan") fitTree(false);
     }));
@@ -3206,19 +3203,10 @@ function fitTree(animate = false) {
   const isMob = vw < 700;
   const topbar = document.querySelector(".topbar");
   const topbarH = topbar ? topbar.getBoundingClientRect().height : (isMob ? 70 : 58);
-  const dock = document.getElementById("family-dock");
-  let dockH = 0;
-  if (dock && !dock.hidden) {
-    const dr = dock.getBoundingClientRect();
-    dockH = Math.max(isMob ? 88 : 56, Math.ceil(vh - dr.top) + 14);
-  } else if (isMob) {
-    dockH = 96;
-  } else {
-    dockH = 24;
-  }
+  // Family quick-jump dock removed — only a light bottom margin (peek covers itself).
   const padX = isMob ? 26 : 52;
   const padTop = topbarH + (isMob ? 14 : 16);
-  const padBottom = dockH + (isMob ? 12 : 24);
+  const padBottom = isMob ? 20 : 28;
   const padY = padTop + padBottom;
   const sc = Math.min((vw - padX * 2) / w, (vh - padY) / h, isMob ? 1.35 : 1.45);
   const targetScale = Math.max(MIN_TREE_SCALE, sc);
@@ -4845,22 +4833,17 @@ function centerHereButtonHtml(p, cls, quiet = false) {
     + (hasAnc ? "Explore Branch ↗" : "Center Fan Here") + '</button>';
 }
 
-// Smooth fly: frame the person's wedge, centered, in the upper portion of the phone screen.
+// Smooth fly: frame the person's wedge above the bottom peek card.
 function measureTreePeekCover() {
   const vw = window.innerWidth, vh = window.innerHeight;
-  const dock = document.getElementById("family-dock");
   const peek = document.getElementById("peek-card");
-  let cover = vw <= 700 ? 236 : 180;
-  if (dock && !dock.hidden) {
-    const dr = dock.getBoundingClientRect();
-    if (dr.top > 0 && dr.top < vh) cover = Math.max(cover, Math.ceil(vh - dr.top) + 10);
-  }
+  let cover = vw <= 700 ? 200 : 160;
   if (peek?.classList.contains("visible")) {
     const pr = peek.getBoundingClientRect();
     if (pr.top > 0 && pr.top < vh) cover = Math.max(cover, Math.ceil(vh - pr.top) + 12);
   } else {
-    // Peek is about to show — reserve typical peek height above the dock.
-    cover = Math.max(cover, (vw <= 700 ? 292 : 220));
+    // Peek is about to show at the bottom — reserve typical peek height + safe margin.
+    cover = Math.max(cover, (vw <= 700 ? 220 : 180));
   }
   return cover;
 }

@@ -3693,16 +3693,9 @@ html, body { font-size: 1rem; }
 .ml-pin-count { margin-left: 4px; font-weight: 500; color: #7a756b; }
 .mped-wrap { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
 
-/* ===== v16: family focus + partner dock ===== */
+/* ===== v16: family focus + partner dock (retired — people stay on the wheel) ===== */
 .family-dock {
-  position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(70px + env(safe-area-inset-bottom, 0px));
-  z-index: 25;
-  display: flex;
-  gap: 8px;
-  max-width: calc(100vw - 20px);
+  display: none !important;
 }
 .family-pill {
   display: flex;
@@ -3792,7 +3785,7 @@ html, body { font-size: 1rem; }
 .peek-card {
   position: fixed; z-index: 45;
   left: 10px; right: 10px;
-  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   max-width: 520px; margin: 0 auto;
   padding: 8px 12px 6px;
   border-radius: 16px;
@@ -7194,33 +7187,16 @@ html[data-text-size="xl"] .journey-pathway-select { min-height: 44px; }
   color: #2f2c28;
 }
 
-/* Family dock under gallery chrome (no bottom tab bar) */
-body.gallery-v41 .family-dock {
-  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-  max-width: calc(100vw - 16px);
-  gap: 6px;
-}
-body.gallery-v41 .family-pill {
-  backdrop-filter: blur(12px);
-}
+/* Family dock removed — peek sits at the bottom with safe-area margin */
+body.gallery-v41 .family-dock { display: none !important; }
 @media (max-width: 760px) {
-  body.gallery-v41 .family-dock {
-    left: 10px;
-    right: 10px;
-    transform: none;
-    width: auto;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-  }
-  body.gallery-v41 .family-dock::-webkit-scrollbar { display: none; }
   body.gallery-v41 .peek-card {
-    bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
   }
 }
 @media (min-width: 761px) {
   body.gallery-v41 .peek-card {
-    bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px)) !important;
   }
 }
 
