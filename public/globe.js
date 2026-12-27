@@ -29,7 +29,7 @@ export const MIGRATION_PATHWAYS = [
         year: "1751–1840s",
         lat: 50.5256,
         lng: 9.6131,
-        zoom: 7.2,
+        zoom: 5.85,
         placeId: "pl-istergiesel-hesse",
         ancestors: "Haas & Hochgesang families",
         significance: "Parish registers in the Fulda diocese anchor the Haas & Hochgesang lines before emigration.",
@@ -977,8 +977,23 @@ export function createArchivalGlobe(host, opts) {
       activePathwayId = pw.id;
       activeStopIndex = 0;
       journeyMode = "dwell";
-      syncPathwaysOnMap(true);
+      syncPathwaysOnMap(false);
       emitJourney({ selected: true });
+      if (map && mapLoaded) {
+        const stop = pw.waypoints[0];
+        if (stop) {
+          const targetZ = stop.zoom || 5.85;
+          const settle = () => {
+            if (destroyed || !map || activePathwayId !== pw.id) return;
+            moveTraveler(stop.lng, stop.lat, pw.color);
+            cameraTo(stop.lng, stop.lat, targetZ, 0);
+            try { map.triggerRepaint(); } catch (_) {}
+          };
+          settle();
+          map.once("idle", settle);
+          setTimeout(settle, 800);
+        }
+      }
       if (play) playJourneyFromCurrent();
     },
     focusStop(pathwayId, stopIdx) {
@@ -1324,13 +1339,21 @@ export function createArchivalGlobe(host, opts) {
 
       buildMarkers(maplibregl);
       syncPathwaysOnMap(false);
-      // Land on the active pathway's first stop immediately (don't linger on the Atlantic preset).
+      // Jump to the first stop at its intended zoom once the style/tiles are idle (sharp, not mid-fly blur).
       if (pathwaysEnabled) {
         const pw0 = PATHWAY_GEOMS.find((p) => p.id === activePathwayId) || PATHWAY_GEOMS[0];
         const wp0 = pw0?.waypoints?.[0];
         if (wp0) {
+          const targetZ = wp0.zoom || 5.85;
           moveTraveler(wp0.lng, wp0.lat, pw0.color);
-          cameraTo(wp0.lng, wp0.lat, wp0.zoom || 6.4, 0);
+          const settle = () => {
+            if (destroyed || !map) return;
+            cameraTo(wp0.lng, wp0.lat, targetZ, 0);
+            try { map.triggerRepaint(); } catch (_) {}
+          };
+          map.once("idle", settle);
+          // Fallback if idle already fired before we subscribed.
+          setTimeout(settle, 900);
         }
       }
       opts.onZoomChange?.(map.getZoom());

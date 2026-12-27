@@ -1,5 +1,5 @@
 // Wagner Family Archive — Interactive Archival Web App (v14)
-import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=50";
+import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=52";
 import { ILLUSTRATED_STORIES } from "./stories.js?v=46";
 
 const state = {
@@ -2528,9 +2528,12 @@ function bindTreeInteractions() {
       tapTimer = setTimeout(() => {
         tapTimer = null;
         highlightPersonOnFan(hit.id);
-        flyToPersonWedge(hit.id, 620);
         showPeekCard(hit.id);
         updateTreeBackChip(true);
+        // Fly after peek paints so the selected name sits in the open band above the card.
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => flyToPersonWedge(hit.id, 520));
+        });
       }, 180);
     });
   } else {
@@ -3761,7 +3764,6 @@ function renderPersonDrawer() {
   const heroPlateHtml = heroSrc ? (
     '<div class="drawer-hero-plate" data-hero-source="' + esc(heroSrc.id) + '">'
     + '<img src="' + esc(heroSrc.image) + '" alt="' + esc(heroSrc.title) + '" />'
-    + '<button class="drawer-close on-hero" id="person-close" aria-label="Close">×</button>'
     + '</div>'
   ) : "";
   const firstPlace = (p.places || []).map((id) => byId.places.get(id)).find(Boolean);
@@ -3781,8 +3783,6 @@ function renderPersonDrawer() {
 
   let tabContent = "";
   if (state.personTab === "story") {
-    const birthPl = p.birthPlace ? byId.places.get(p.birthPlace) : null;
-    const deathPl = p.deathPlace ? byId.places.get(p.deathPlace) : null;
     const linkedPlaces = (p.places || []).map((id) => byId.places.get(id)).filter(Boolean);
     const linkedStories = (state.data.stories || []).filter((st) => (st.people || []).includes(p.id));
     const srcCount = (p.sources || []).length;
@@ -3795,14 +3795,15 @@ function renderPersonDrawer() {
           + '<span class="dossier-story-cta">Read →</span></article>';
       }).join("") + '</section>' : "";
     const popDualHtml = p.id === "p-steve-wagner" ? '<section class="pop-dual-card"><p class="pop-dual-copy">Steve “Pop” Wagner bridges January &amp; Salladay and Wagner &amp; Boyer — both on the 360° wheel.</p><button class="pill pill-sm pop-focus-btn" data-focus-poplines="1" type="button">Focus Both Lines</button></section>' : "";
+    // Header already shows relationship · dates · primary place — don't repeat them in the body.
+    const extraPlaces = linkedPlaces.filter((pl) => !firstPlace || pl.id !== firstPlace.id).slice(0, 3);
+    const extraPlacesHtml = extraPlaces.length
+      ? '<div class="dossier-extra-places">Also: ' + esc(extraPlaces.map((pl) => pl.shortName || pl.name).join(" · ")) + '</div>'
+      : "";
     tabContent = `
       ${popDualHtml}
       <div class="dossier-bio">${esc(p.summary)}</div>
-      <div class="fact-list dossier-fact-list dossier-fact-quiet">
-        ${!p.living && (p.birthDate || p.birthYear || birthPl) ? `<div class="fact-row"><span class="fact-label">Born</span><span class="fact-val">${esc(p.birthDate || p.birthYear || "")}${birthPl ? " · " + esc(birthPl.shortName) : ""}</span></div>` : ""}
-        ${!p.living && (p.deathDate || p.deathYear || deathPl) ? `<div class="fact-row"><span class="fact-label">Died</span><span class="fact-val">${esc(p.deathDate || p.deathYear || "")}${deathPl ? " · " + esc(deathPl.shortName) : ""}</span></div>` : ""}
-        ${linkedPlaces.length ? `<div class="fact-row"><span class="fact-label">Places</span><span class="fact-val">${esc(linkedPlaces.slice(0, 3).map((pl) => pl.shortName || pl.name).join(" · "))}</span></div>` : ""}
-      </div>
+      ${extraPlacesHtml}
       ${storiesHtml}
       <div class="dossier-more-row">
         ${srcCount ? `<button class="text-link" data-ptab="sources">${srcCount} source${srcCount === 1 ? "" : "s"}</button>` : ""}
@@ -3863,14 +3864,16 @@ function renderPersonDrawer() {
 
   document.getElementById("person-drawer-content").innerHTML = `${heroPlateHtml}
     <div class="person-head person-head-clean${heroSrc ? "" : " no-hero"}">
-      ${heroSrc ? "" : '<button class="drawer-close" id="person-close" aria-label="Close">×</button>'}
+      <div class="person-head-actions">
+        ${moreMenu}
+        <button type="button" class="drawer-close person-close-btn" id="person-close" aria-label="Close">×</button>
+      </div>
       <div class="person-identity">
         ${avatarHtml}
         <div class="person-identity-text">
           <div class="person-name-row"><h2 class="person-name">${esc(p.name)}</h2>${nickDisplay ? '<span class="person-nick-pill">“' + esc(nickDisplay) + '”</span>' : ""}</div>
           <div class="person-rel">${esc(p.relationship)}${dates ? " · " + esc(dates) : ""}${firstPlace ? " · " + esc(firstPlace.shortName || firstPlace.name) : ""}</div>
         </div>
-        ${moreMenu}
       </div>
       ${relStrip}
     </div>
@@ -4390,6 +4393,25 @@ function centerHereButtonHtml(p, cls) {
 }
 
 // Smooth fly: frame the person's wedge, centered, in the upper portion of the phone screen.
+function measureTreePeekCover() {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const dock = document.getElementById("family-dock");
+  const peek = document.getElementById("peek-card");
+  let cover = vw <= 700 ? 236 : 180;
+  if (dock && !dock.hidden) {
+    const dr = dock.getBoundingClientRect();
+    if (dr.top > 0 && dr.top < vh) cover = Math.max(cover, Math.ceil(vh - dr.top) + 10);
+  }
+  if (peek?.classList.contains("visible")) {
+    const pr = peek.getBoundingClientRect();
+    if (pr.top > 0 && pr.top < vh) cover = Math.max(cover, Math.ceil(vh - pr.top) + 12);
+  } else {
+    // Peek is about to show — reserve typical peek height above the dock.
+    cover = Math.max(cover, (vw <= 700 ? 292 : 220));
+  }
+  return cover;
+}
+
 function flyToPersonWedge(personId, dur = 680) {
   const sc = state.fanScene;
   if (!sc) return false;
@@ -4422,7 +4444,6 @@ function flyToPersonWedge(personId, dur = 680) {
       padBox(lw);
     });
   }
-  // Also include children of the focused person when present on the fan.
   if (w && Array.isArray(w.childIds)) {
     w.childIds.forEach((cid) => padBox(sc.byPerson.get(cid)));
   } else {
@@ -4430,21 +4451,25 @@ function flyToPersonWedge(personId, dur = 680) {
     kids.slice(0, 6).forEach((cid) => padBox(sc.byPerson.get(cid)));
   }
 
+  const topbar = document.querySelector(".topbar");
+  const topPad = (topbar ? topbar.getBoundingClientRect().bottom : 72) + 18;
+  const coverBottom = measureTreePeekCover();
+  const openH = Math.max(140, vh - topPad - coverBottom);
   const frameW = Math.max(48, frameMaxX - frameMinX);
   const frameH = Math.max(48, frameMaxY - frameMinY);
-  const usableW = vw * (vw <= 700 ? 0.82 : 0.58);
-  const usableH = vh * (vw <= 700 ? 0.46 : 0.52);
+  const usableW = vw * (vw <= 700 ? 0.86 : 0.58);
+  const usableH = openH * 0.82;
   const byFrame = Math.min(usableW / frameW, usableH / frameH);
-  let target = Math.min(MAX_TREE_SCALE, Math.max(fit * 1.55, Math.min(byFrame * 0.9, fit * 7.5)));
+  let target = Math.min(MAX_TREE_SCALE, Math.max(fit * 1.55, Math.min(byFrame * 0.92, fit * 7.5)));
   if (g === 0) target = Math.max(target, fit * 2.0);
 
-  const midX = (frameMinX + frameMaxX) / 2;
-  const midY = (frameMinY + frameMaxY) / 2;
-  // Keep framed lineage in the open area above the peek card + family dock.
-  const anchorY = vh * (vw <= 700 ? 0.32 : 0.38);
+  // Prefer the selected wedge itself so its name lands in the open band above the peek card.
+  const focusX = w ? (w.minX + w.maxX) / 2 : px;
+  const focusY = w ? (w.minY + w.maxY) / 2 : py;
+  const anchorY = topPad + openH * 0.26;
   updateTreeBackChip(true);
   setActiveEraPill("");
-  animateTreeTo(vw / 2 - midX * target, anchorY - midY * target, target, dur);
+  animateTreeTo(vw / 2 - focusX * target, anchorY - focusY * target, target, dur);
   return true;
 }
 
@@ -4508,9 +4533,13 @@ function searchFlyToPerson(personId) {
       updateCenterBackPill();
     }
     highlightPersonOnFan(personId);
-    const ok = flyToPersonWedge(personId, 720);
-    if (!ok) fitTree(true);
     showPeekCard(personId);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const ok = flyToPersonWedge(personId, 640);
+        if (!ok) fitTree(true);
+      });
+    });
   };
   if (state.view !== "tree" || state.treeLayout !== "fan") {
     state.treeLayout = "fan";
@@ -4627,8 +4656,6 @@ function renderChronicleView() {
   const allItems = state.chronicleItems || [];
   const activeBranch = state.branch !== "all" ? state.branch : state.chronicleBranch;
   const branchFiltered = allItems.filter((it) => activeBranch === "all" || it.branch === activeBranch);
-  const storyCount = branchFiltered.filter((it) => it.kind === "story").length;
-  const milestoneCount = branchFiltered.filter((it) => it.kind === "milestone").length;
   const kindFiltered = branchFiltered.filter((it) => state.chronicleKind === "all" || it.kind === state.chronicleKind);
 
   const eraCounts = {};
@@ -4779,7 +4806,7 @@ function renderChronicleView() {
   groups.forEach((g) => g.items.forEach((it) => chrFlat.push({ g, it })));
   const chrGroupHead = (g) => [
     '<section class="chr-era-group" data-era-group="' + g.id + '">',
-    '  <div class="chr-era-divider"><h2>' + esc(g.heading) + '</h2><span class="chr-era-count">' + g.items.length + (g.items.length === 1 ? " entry" : " entries") + '</span></div>',
+    '  <div class="chr-era-divider"><h2>' + esc(g.heading) + '</h2></div>',
     '  <div class="chr-era-list">'
   ].join("");
   let chrInitHtml = "";
@@ -4795,12 +4822,9 @@ function renderChronicleView() {
   if (chrLastG) chrInitHtml += "</div></section>";
   const feedHtml = groups.length ? chrInitHtml : '<div class="chr-empty"><p>No chronicle entries match this filter combination.</p><button class="pill" id="chr-reset-filters">Reset filters</button></div>';
 
+  // Combined filter+sort in one scrollable row (nav already says Stories — no duplicate heading/count).
   stage.innerHTML = [
     '<div class="chronicle-view">',
-    '  <header class="chr-masthead">',
-    '    <h1 class="chr-title">Stories</h1>',
-    '    <p class="chr-sub">' + storyCount + ' stories · ' + milestoneCount + ' milestones</p>',
-    '  </header>',
     '  <section class="chr-chapters-sec" aria-label="Illustrated feature chapters">',
     '    <div class="chr-chapters-rail">' + shelfHtml + '</div>',
     openChapterHtml,
@@ -4812,7 +4836,6 @@ function renderChronicleView() {
     '      <button class="chr-wild-pill' + (state.chronicleWildness === "notable" ? " active" : "") + '" data-cwild="notable" type="button">Notable</button>',
     '      <button class="chr-wild-pill' + (state.chronicleWildness === "roots" ? " active" : "") + '" data-cwild="roots" type="button">Roots</button>',
     '      <span class="chr-filter-sep" aria-hidden="true"></span>',
-    '      <button class="chr-sort-btn' + (state.chronicleSort === "wildest" ? " active" : "") + '" data-csort="wildest" type="button">Wildest</button>',
     '      <button class="chr-sort-btn' + (state.chronicleSort === "newest" ? " active" : "") + '" data-csort="newest" type="button">Newest</button>',
     '      <button class="chr-sort-btn' + (state.chronicleSort === "oldest" ? " active" : "") + '" data-csort="oldest" type="button">Oldest</button>',
     '    </div>',
@@ -4868,10 +4891,14 @@ function renderChronicleView() {
   stage.querySelectorAll("[data-cwild]").forEach((b) => b.addEventListener("click", () => {
     state.chronicleWildness = b.dataset.cwild;
     if (b.dataset.cwild !== "all") state.chronicleKind = "all";
+    if (b.dataset.cwild === "wildest") state.chronicleSort = "wildest";
     renderChronicleView();
   }));
   stage.querySelectorAll("[data-csort]").forEach((b) => b.addEventListener("click", () => {
     state.chronicleSort = b.dataset.csort;
+    if (b.dataset.csort === "newest" || b.dataset.csort === "oldest") {
+      state.chronicleWildness = "all";
+    }
     renderChronicleView();
   }));
   document.getElementById("chr-reset-filters")?.addEventListener("click", () => {
