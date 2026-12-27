@@ -1,5 +1,5 @@
 // Wagner Family Archive — Interactive Archival Web App (v14)
-import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=60";
+import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=61";
 import { ILLUSTRATED_STORIES } from "./stories.js?v=46";
 
 const state = {
@@ -651,8 +651,9 @@ const CURATED_FACE_BY_PERSON = {
   "p-patricia-haas": "/artifacts/portraits/patricia-v-haas-obit-portrait.jpg",
   "p-john-g-wibbels": "/artifacts/portraits/john-george-wibbels-memorial-portrait-findagrave.jpg",
   "p-mary-ann-jerger": "/artifacts/portraits/mary-ann-jerger-haas-portrait-findagrave.jpg",
-  "p-glen-brock-brittain": "/artifacts/portraits/glen-brock-brittain-obit.jpg",
-  "p-betty-nadine-boger": "/artifacts/portraits/betty-nadine-brittain-obit.jpg",
+  // Verified by eye: nate-tree records are clear people portraits (not documents).
+  "p-glen-brock-brittain": "/nate-tree/assets/records/glen.jpg",
+  "p-betty-nadine-boger": "/nate-tree/assets/records/betty.jpg",
   "p-charles-january": "/artifacts/portraits/charles-haston-january-portrait-findagrave.jpg",
   "p-lois-hale": "/assets/brynna-paternal/lois-bernice-pollard-hale-portrait.jpg",
   "p-darla-ann-pavey-higginbotham": "/assets/brynna-maternal/fg-188196036-darla-ann-higginbotham.jpg",
@@ -727,8 +728,9 @@ function storyYearOf(st) {
 function personLifeWindow(p) {
   const now = new Date().getFullYear();
   if (p.living) {
-    // Living birth years are often omitted for privacy — use a conservative floor for filtering only.
-    return { start: p.birthYear || 1975, end: now + 1 };
+    // Living birth years are often omitted — never invent a 1975 floor (Pop/Granny are older).
+    // null start = skip lower-bound year filtering; rely on name/primary matching instead.
+    return { start: p.birthYear || null, end: now + 1 };
   }
   const start = p.birthYear || 0;
   let end = p.deathYear || now;
@@ -770,7 +772,7 @@ function isDescendantStoryAnchorOnly(st, personId) {
   return false;
 }
 
-/** Stories actually about this person (subject/participant in lifetime). Max a few. */
+/** Stories actually about this person (named in title, or primary subject). Max 3. */
 function storiesAboutPerson(p, limit = 3) {
   if (!p) return [];
   const life = personLifeWindow(p);
@@ -779,16 +781,25 @@ function storiesAboutPerson(p, limit = 3) {
     if (!(st.people || []).includes(p.id)) continue;
     if (isDescendantStoryAnchorOnly(st, p.id)) continue;
     const y = storyYearOf(st);
-    if (y != null && (y < life.start - 1 || y > life.end + 1)) continue;
-    const hay = [st.title, st.summary, st.subtitle].filter(Boolean).join(" ");
-    const named = personNameMentions(p, hay);
+    if (y != null) {
+      if (life.start != null && y < life.start - 1) continue;
+      if (y > life.end + 1) continue;
+    }
+    const namedTitle = personNameMentions(p, st.title || "");
+    const namedBody = personNameMentions(p, [st.summary, st.subtitle, st.uniqueHook].filter(Boolean).join(" "));
     const first = (st.people || [])[0] === p.id;
+    // Must be primary subject or named in the title — body-only parentheticals don't count
+    // (e.g. Nana must not get "Two Jasper Families… Mike & Jennifer").
+    if (!first && !namedTitle) continue;
+    // Living people without a birth year: lean harder on being named in title/summary.
+    if (p.living && life.start == null && !namedTitle && !namedBody && !first) continue;
     let score = 0;
-    if (named && first) score += 40;
-    else if (named) score += 28;
-    else if (first) score += 10;
-    else score += 6;
-    if (y != null) score += Math.min(12, Math.max(0, (y - life.start) / 8));
+    if (namedTitle && first) score += 44;
+    else if (namedTitle) score += 32;
+    else if (first && namedBody) score += 24;
+    else if (first) score += 14;
+    if (y != null && life.start != null) score += Math.min(12, Math.max(0, (y - life.start) / 8));
+    else if (y != null) score += 4;
     scored.push({ st, score, y: y || 0 });
   }
   scored.sort((a, b) => b.score - a.score || b.y - a.y);
@@ -803,8 +814,9 @@ function personFactsHtml(p) {
   };
   if (p.living) {
     const locs = (p.places || []).map((id) => placeLabelOf(id)).filter(Boolean);
-    // Living: never birth dates/ages. Header already says Living — only add a place row here.
-    if (locs.length) push("Lives", esc(locs.join(" · ")));
+    // Living: never birth dates/ages. Place once here as "Places" (not "Lives" —
+    // linked places can be hometowns, not current residence).
+    if (locs.length) push("Places", esc(locs.join(" · ")));
   } else {
     const bornPlace = placeLabelOf(p.birthPlace) || p.birthPlaceName || "";
     const diedPlace = placeLabelOf(p.deathPlace) || p.deathPlaceName || "";
@@ -818,20 +830,33 @@ function personFactsHtml(p) {
       .filter((id) => !used.has(id))
       .map((id) => placeLabelOf(id))
       .filter(Boolean);
-    if (lived.length) push("Lived", esc(lived.join(" · ")));
+    if (lived.length) push("Places", esc(lived.join(" · ")));
   }
   if (!rows.length) return "";
   return '<section class="life-facts" aria-label="Vital facts">' + rows.join("") + "</section>";
 }
 
+function bioPreviewText(summary, maxChars = 120) {
+  const text = String(summary || "").trim();
+  if (!text) return { preview: "", truncated: false };
+  if (text.length <= maxChars) return { preview: text, truncated: false };
+  let cut = text.slice(0, maxChars);
+  // Prefer a word boundary; keep at least ~70% of the budget so short words don't over-trim.
+  const soft = cut.replace(/\s+\S*$/, "");
+  if (soft.length >= Math.floor(maxChars * 0.7)) cut = soft;
+  cut = cut.replace(/[.,;:\s]+$/, "");
+  // Don't leave a dangling 1–2 character token ("Mt", "A") before the ellipsis.
+  cut = cut.replace(/\s+\S{1,2}$/, "").replace(/[.,;:\s]+$/, "");
+  return { preview: cut + "…", truncated: true };
+}
+
 function personBioHtml(p) {
   const summary = String(p.summary || "").trim();
   if (!summary) return "";
-  const short = summary.length > 220;
-  const preview = short ? summary.slice(0, 196).replace(/\s+\S*$/, "") + "…" : summary;
+  const { preview, truncated } = bioPreviewText(summary, 118);
   return '<section class="dossier-bio-block">'
     + '<p class="dossier-bio is-collapsed" data-bio-full="' + esc(summary) + '" data-bio-short="' + esc(preview) + '">' + esc(preview) + "</p>"
-    + (short ? '<button type="button" class="bio-more" data-bio-toggle="1">Read more</button>' : "")
+    + (truncated ? '<button type="button" class="bio-more" data-bio-toggle="1">Read more</button>' : "")
     + "</section>";
 }
 
@@ -885,11 +910,18 @@ function personExtraPhotosHtml(p, excludeUrl = "") {
   });
   const final = ordered.slice(0, 8);
   if (!final.length) return "";
-  return '<section class="dossier-photos-wrap"><div class="dossier-section-eyebrow">Photos</div>'
+  const mixesRecords = final.some((imgObj) =>
+    isGraveOrMarkerImage(imgObj.image, imgObj.kind) ||
+    /record|census|draft|certificate|document|scan|newspaper|obit|clipping/i.test(String(imgObj.kind || "") + " " + String(imgObj.image || ""))
+  );
+  const stripLabel = mixesRecords ? "Photos & records" : "Photos";
+  return '<section class="dossier-photos-wrap"><div class="dossier-section-eyebrow">' + stripLabel + "</div>"
     + '<div class="person-extra-photos">'
     + final.map((imgObj) => {
-      const srcMatch = state.data.sources.find((s) => s.image === imgObj.image);
-      const openAttr = srcMatch ? ' data-open-source="' + esc(srcMatch.id) + '"' : "";
+      const srcMatch = state.data.sources.find((s) => s.image === imgObj.image || sameArchiveImage(s.image, imgObj.image));
+      const openAttr = srcMatch
+        ? ' data-open-source="' + esc(srcMatch.id) + '"'
+        : ' data-open-image="' + esc(imgObj.image) + '" data-open-title="' + esc(imgObj.caption || p.name) + '"';
       return '<button type="button" class="place-photo-thumb"' + openAttr + '>'
         + '<img src="' + esc(imgObj.image) + '" alt="' + esc(imgObj.caption || p.name) + '" loading="lazy" decoding="async" />'
         + (imgObj.caption ? '<span class="place-photo-cap">' + esc(imgObj.caption) + "</span>" : "")
@@ -899,7 +931,7 @@ function personExtraPhotosHtml(p, excludeUrl = "") {
 }
 
 async function init() {
-  const res = await fetch("/data/archive.json?v=60");
+  const res = await fetch("/data/archive.json?v=61");
   state.data = await res.json();
 
   state.data.branches.forEach((b) => byId.branches.set(b.id, b));
@@ -1149,10 +1181,10 @@ function updateMobileZoomReset(show) {
 
 // ===== VIEW 1: TREE (FAN CHART + PEDIGREE + ILLUSTRATED STORIES) =====
 const STORY_HIGHLIGHTS = [
-  { id: "p-glen-brock-brittain", year: "1944", title: "SGT Glen Brittain", img: "/artifacts/portraits/glen-brock-brittain-obit.jpg" },
+  { id: "p-glen-brock-brittain", year: "1944", title: "SGT Glen Brittain", img: "/nate-tree/assets/records/glen.jpg" },
   { id: "p-patricia-haas", year: "1940", title: "Grandma Pat", img: "/artifacts/portraits/patricia-v-haas-obit-portrait.jpg" },
   { id: "p-william-marshal", year: "1219", title: "William Marshal", img: "/artifacts/william-marshal-effigy-temple-church.jpg" },
-  { id: "p-betty-nadine-boger", year: "1950", title: "Betty Brittain", img: "/artifacts/portraits/betty-nadine-brittain-obit.jpg" },
+  { id: "p-betty-nadine-boger", year: "1950", title: "Betty Brittain", img: "/nate-tree/assets/records/betty.jpg" },
   { id: "p-james-scott-brenton-sr", year: "1782", title: "Battle of Blue Licks", img: "/artifacts/battle-of-blue-licks-1782.jpg" },
   { id: "p-capt-john-english-1612", year: "1659", title: "House of Burgesses", img: "/artifacts/colonial-virginia-williamsburg.jpg" },
   { id: "p-peter-brenton-sr", year: "1817", title: "Petersburg Founder", img: "/artifacts/pike-county-courthouse-in.jpg" },
@@ -4079,56 +4111,56 @@ function bindVideoBlocks(root) {
   });
 }
 
-function findHeroSourceForPerson(p) {
-  // Prefer a curated face, then the person's portrait/photo field, then own linked sources.
+function findFaceSourceForPerson(p) {
   const face = personFaceImage(p);
-  const img = face || p.portrait || p.photo;
-  if (img) {
-    const own = state.data.sources.find((s) => s.image === img);
-    if (own) return own;
-    return { id: (p.sources || [])[0] || "", image: img, title: p.fullName || p.name };
+  if (!face) return null;
+  const own = state.data.sources.find((s) => s.image === face || sameArchiveImage(s.image, face));
+  if (own) return own;
+  return { id: "", image: face, title: p.fullName || p.name };
+}
+
+function openImageLightbox(imageUrl, title = "") {
+  if (!imageUrl) return;
+  const existing = state.data.sources.find((s) => s.image === imageUrl || sameArchiveImage(s.image, imageUrl));
+  if (existing) {
+    openLightbox(existing.id);
+    return;
   }
-  const extras = Array.isArray(p.additionalImages) ? p.additionalImages : [];
-  for (const raw of extras) {
-    const item = normalizeAdditionalImage(raw);
-    if (!item?.image) continue;
-    const own = state.data.sources.find((s) => s.image === item.image);
-    if (own) return own;
-    return { id: (p.sources || [])[0] || "", image: item.image, title: item.caption || p.fullName || p.name };
+  const tempId = "tmp-img:" + imageUrl;
+  if (!byId.sources.has(tempId)) {
+    byId.sources.set(tempId, {
+      id: tempId,
+      image: imageUrl,
+      title: title || "Photo",
+      type: "Photo",
+      date: "",
+      repository: "",
+      summary: "",
+      people: [],
+      status: "verified",
+    });
   }
-  // Restore previous behavior: a person's own linked source image as archival hero.
-  const direct = (p.sources || []).map((id) => byId.sources.get(id)).filter((s) => s && s.image);
-  if (direct.length) return direct[0];
-  const rev = state.data.sources.find((s) => s.image && (s.people || []).includes(p.id));
-  return rev || null;
+  openLightbox(tempId, [tempId]);
 }
 
 function renderPersonDrawer() {
   const p = byId.people.get(state.selectedPersonId);
   if (!p) return;
-  const b = getBranch(p.branch);
-  const dates = lifespan(p);
-  const heroSrc = findHeroSourceForPerson(p);
-  const heroPlateHtml = heroSrc ? (
-    '<div class="drawer-hero-plate" data-hero-source="' + esc(heroSrc.id) + '">'
-    + '<img src="' + esc(heroSrc.image) + '" alt="' + esc(heroSrc.title) + '" />'
-    + '</div>'
-  ) : "";
   const firstPlace = (p.places || []).map((id) => byId.places.get(id)).find(Boolean);
   const faceImg = personFaceImage(p);
-  const heroImg = heroSrc?.image || "";
-  // Don't show the same photo twice: if hero already uses the face, keep a compact initials/avatar-only header mark.
-  const showHeaderFace = !!(faceImg && faceImg !== heroImg);
-  const avatarHtml = showHeaderFace
-    ? personAvatarHtml(p, "avatar-lg")
-    : personAvatarHtml(p, faceImg ? "avatar-sm" : "");
-  // When hero already shows the face, render initials in the header instead of a duplicate.
-  const headerAvatarHtml = (faceImg && faceImg === heroImg)
-    ? (() => {
-        const b = getBranch(p.branch);
-        return `<div class="person-avatar avatar-lg" style="background:${b.softColor};color:${b.inkColor};">${esc(initials(p.name))}</div>`;
-      })()
-    : avatarHtml;
+  const faceSrc = findFaceSourceForPerson(p);
+  const cropClass = avatarCropClass(p.id, faceImg).trim();
+  let headerPortraitHtml;
+  if (faceImg) {
+    const openAttr = faceSrc?.id
+      ? ' data-open-source="' + esc(faceSrc.id) + '"'
+      : ' data-open-image="' + esc(faceImg) + '" data-open-title="' + esc(p.name) + '"';
+    headerPortraitHtml = '<button type="button" class="person-portrait-frame' + (cropClass ? " " + cropClass : "") + '"' + openAttr + ' aria-label="Open portrait of ' + esc(p.name) + '">'
+      + '<img src="' + esc(faceImg) + '" alt="' + esc(p.name) + '" loading="lazy" decoding="async" />'
+      + "</button>";
+  } else {
+    headerPortraitHtml = personAvatarHtml(p, "avatar-lg");
+  }
   const nickRaw = p.nickname ? String(p.nickname).trim() : "";
   const nameAlreadyHasNick = !!(nickRaw && new RegExp("[\"“']" + nickRaw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[\"”']", "i").test(String(p.name || "")));
   const nickDisplay = nickRaw && !nameAlreadyHasNick ? nickRaw : "";
@@ -4142,10 +4174,15 @@ function renderPersonDrawer() {
     .concat(spouses.map((r) => ({ r, role: "Spouse" })))
     .concat(children.slice(0, 5).map((r) => ({ r, role: "Child" })));
 
+  const isSubView = state.personTab === "family" || state.personTab === "sources" || state.personTab === "notes";
+  const backToProfileHtml = isSubView
+    ? '<button type="button" class="drawer-back-profile" data-ptab="story" aria-label="Back to profile"><span aria-hidden="true">←</span> Profile</button>'
+    : "";
+
   let tabContent = "";
   if (state.personTab === "story") {
     const srcCount = (p.sources || []).length;
-    const photosHtml = personExtraPhotosHtml(p, heroImg);
+    const photosHtml = personExtraPhotosHtml(p, faceImg || "");
     const aboutStories = storiesAboutPerson(p, 3);
     const storiesHtml = aboutStories.length
       ? '<section class="dossier-stories-wrap"><div class="dossier-section-eyebrow">Stories</div>'
@@ -4187,11 +4224,11 @@ function renderPersonDrawer() {
         </button>
       `).join("")}
     `;
-    tabContent = section(partnerTitle, partners) + section("Parents", parents) + section("Spouses", spouses) + section("Children", children) + section("Siblings", siblings);
-    if (!tabContent) tabContent = `<p style="color:var(--ink-3);">No additional family links recorded yet.</p>`;
+    tabContent = backToProfileHtml + section(partnerTitle, partners) + section("Parents", parents) + section("Spouses", spouses) + section("Children", children) + section("Siblings", siblings);
+    if (!tabContent.replace(backToProfileHtml, "")) tabContent = backToProfileHtml + `<p style="color:var(--ink-3);">No additional family links recorded yet.</p>`;
   } else if (state.personTab === "sources") {
     const srcs = (p.sources || []).map((id) => byId.sources.get(id)).filter(Boolean);
-    tabContent = srcs.length ? srcs.map((s) => `
+    tabContent = backToProfileHtml + (srcs.length ? srcs.map((s) => `
       <div class="source-mini">
         <div class="source-mini-title">${esc(s.title)}</div>
         <div class="source-mini-meta">${esc(s.type)} · ${esc(s.date)} · ${esc(s.repository)}</div>
@@ -4201,15 +4238,16 @@ function renderPersonDrawer() {
           ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener" class="text-link">Original archive ↗</a>` : ""}
         </div>
       </div>
-    `).join("") : `<p style="color:var(--ink-3);">Living family member or linked via family group records.</p>`;
+    `).join("") : `<p style="color:var(--ink-3);">Living family member or linked via family group records.</p>`);
   } else if (state.personTab === "notes") {
     const noteParas = (p.notes || "").split(/\n\n+/).map((s) => s.trim()).filter(Boolean);
-    tabContent = noteParas.length
+    tabContent = backToProfileHtml + (noteParas.length
       ? `<div class="dossier-notes">${noteParas.map((para) => `<p>${esc(para)}</p>`).join("")}</div>`
-      : `<p style="color:var(--ink-3);margin-top:0;">No additional research notes recorded.</p>`;
+      : `<p style="color:var(--ink-3);margin-top:0;">No additional research notes recorded.</p>`);
   }
 
-  const relStrip = nearRels.length ? '<section class="person-rel-block" aria-label="Close relatives"><div class="dossier-section-eyebrow">Family</div><div class="person-rel-strip">'
+  // Family strip only on the main profile story view — not on Sources / Notes / All relatives.
+  const relStrip = (!isSubView && nearRels.length) ? '<section class="person-rel-block" aria-label="Close relatives"><div class="dossier-section-eyebrow">Family</div><div class="person-rel-strip">'
     + nearRels.map(({ r, role }) => '<button type="button" class="person-rel-chip" data-jump-person="' + r.id + '">'
       + personAvatarHtml(r, "avatar-xs")
       + '<span class="prc-text"><span class="prc-role">' + esc(role) + '</span><span class="prc-name">' + esc(shortNameOf(r)) + '</span></span></button>').join("")
@@ -4225,15 +4263,11 @@ function renderPersonDrawer() {
     + ((p.notes || "").trim() ? '<button type="button" data-ptab="notes">Notes</button>' : "")
     + '</div></details>';
 
-  // Header stays light: no duplicated dates/places (those live in the facts block).
-  // Living: relationship · Living · location. Deceased: relationship only.
-  const headerLoc = p.living && firstPlace ? (firstPlace.shortName || firstPlace.name) : "";
+  // Places live only in the facts block — never also in the header.
   const headerMeta = p.living
-    ? [p.relationship, "Living", headerLoc].filter(Boolean).join(" · ")
+    ? [p.relationship, "Living"].filter(Boolean).join(" · ")
     : (p.relationship || "");
 
-  // Facts → bio → family → photos/stories (photos/stories already inside tabContent order).
-  // Inject family after bio by splitting tabContent markers.
   let bodyHtml = tabContent;
   if (relStrip) {
     if (bodyHtml.includes('class="dossier-bio-block"')) {
@@ -4251,14 +4285,14 @@ function renderPersonDrawer() {
     }
   }
 
-  document.getElementById("person-drawer-content").innerHTML = `${heroPlateHtml}
-    <div class="person-head person-head-clean${heroSrc ? "" : " no-hero"}">
+  document.getElementById("person-drawer-content").innerHTML = `
+    <div class="person-head person-head-clean${faceImg ? " has-portrait" : " no-hero"}">
       <div class="person-head-actions">
         ${moreMenu}
         <button type="button" class="drawer-close person-close-btn" id="person-close" aria-label="Close">×</button>
       </div>
       <div class="person-identity">
-        ${headerAvatarHtml}
+        ${headerPortraitHtml}
         <div class="person-identity-text">
           <div class="person-name-row"><h2 class="person-name">${esc(p.name)}</h2>${nickDisplay ? '<span class="person-nick-pill">“' + esc(nickDisplay) + '”</span>' : ""}</div>
           <div class="person-rel">${esc(headerMeta)}</div>
@@ -4280,8 +4314,6 @@ function renderPersonDrawer() {
       btn.textContent = open ? "Show less" : "Read more";
     });
   });
-  const hp = document.querySelector("[data-hero-source]");
-  if (hp && hp.dataset.heroSource) hp.addEventListener("click", () => openLightbox(hp.dataset.heroSource));
   document.getElementById("show-on-globe-btn")?.addEventListener("click", () => {
     closePerson(false);
     if (firstPlace) jumpToPlaceOnGlobe(firstPlace.id);
@@ -4309,8 +4341,9 @@ function renderPersonDrawer() {
   }));
   document.querySelectorAll("#person-drawer-content [data-jump-person]").forEach((b) => b.addEventListener("click", () => openPerson(b.dataset.jumpPerson, "story")));
   document.querySelectorAll("#person-drawer-content [data-open-source]").forEach((b) => b.addEventListener("click", () => openLightbox(b.dataset.openSource)));
+  document.querySelectorAll("#person-drawer-content [data-open-image]").forEach((b) => b.addEventListener("click", () => openImageLightbox(b.dataset.openImage, b.dataset.openTitle || "")));
   document.querySelectorAll("#person-drawer-content [data-open-story]").forEach((b) => b.addEventListener("click", () => openStoryReader(b.dataset.openStory)));
-  document.querySelectorAll("#person-drawer-content [data-focus-poplines]").forEach((b) => b.addEventListener("click", () => { closePersonDrawer(); focusPopLines(); }));
+  document.querySelectorAll("#person-drawer-content [data-focus-poplines]").forEach((b) => b.addEventListener("click", () => { closePerson(false); focusPopLines(); }));
 }
 
 
@@ -4909,12 +4942,11 @@ function showPeekCard(personId) {
   card.tabIndex = 0;
   card.innerHTML = '<button type="button" class="peek-close" aria-label="Clear highlight">×</button>'
     + '<div class="peek-main">' + portraitHtml
-    + '<div class="peek-text"><div class="peek-badge"><span class="fan-legend-dot" style="background:' + b.color + '"></span>' + esc(relationshipBadge(personId)) + '</div>'
+    + '<div class="peek-text">'
     + '<div class="peek-name">' + esc(p.name) + '</div>'
     + '<div class="peek-sub">' + esc([dates, p.relationship].filter(Boolean).join(" · ")) + '</div></div></div>'
     + (path.length > 1 ? '<div class="peek-path">' + path.map((l, i) => '<span' + (i === path.length - 1 ? ' class="last"' : '') + '>' + esc(l) + '</span>').join('<i>→</i>') + '</div>' : '')
-    + '<div class="peek-actions">' + centerHereButtonHtml(p, "peek-btn", true)
-    + '<span class="peek-tap-hint">Tap for profile</span></div>';
+    + '<div class="peek-actions">' + centerHereButtonHtml(p, "peek-btn", true) + '</div>';
   card.classList.add("visible");
   const openProfile = () => { hidePeekCard(false); openPerson(personId, "story"); };
   card.querySelector(".peek-close").addEventListener("click", (e) => { e.stopPropagation(); hidePeekCard(true); }, sig);

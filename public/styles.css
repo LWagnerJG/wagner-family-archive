@@ -1650,25 +1650,10 @@ body {
 }
 
 /* ===== ILLUSTRATED PERSON DOSSIER DRAWER ===== */
-.drawer-hero-plate {
-  position: relative;
-  margin: -20px -24px 18px -24px;
-  background: #1d1a16;
-  border-bottom: 2px solid var(--brass);
-  overflow: hidden;
-  cursor: zoom-in;
-}
+/* Full-bleed letterboxed hero retired — see .person-portrait-frame */
+.drawer-hero-plate,
 .drawer-hero-plate img {
-  width: 100%;
-  height: 210px;
-  object-fit: cover;
-  display: block;
-  opacity: 0.94;
-  transition: transform 0.3s ease, opacity 0.2s ease;
-}
-.drawer-hero-plate:hover img {
-  transform: scale(1.03);
-  opacity: 1;
+  display: none !important;
 }
 .drawer-hero-cap {
   position: absolute;
@@ -2064,24 +2049,17 @@ html, body { font-size: 1rem; }
 }
 
 /* ===== V7: VISUAL POLISH (PORTRAIT FRAMING, HERO CAPTION, MOBILE MAP LEGEND) ===== */
+/* Legacy full-bleed hero plate retired — profiles use .person-portrait-frame on cream. */
 .drawer-hero-plate {
-  margin: 0 !important;
-  width: 100% !important;
-  box-sizing: border-box !important;
-  border-radius: 0 !important;
+  display: none !important;
 }
-.drawer-hero-plate img {
-  height: 230px !important;
-  width: 100% !important;
-  object-fit: cover !important;
-  object-position: center 18% !important;
-}
+.drawer-hero-plate img,
 .drawer-hero-plate img[src*="obit"],
 .drawer-hero-plate img[src*="portrait"] {
-  height: 250px !important;
-  object-fit: contain !important;
-  object-position: center center !important;
-  background: radial-gradient(circle at center, #2d2720 0%, #171410 100%) !important;
+  /* neutralize old letterbox !important rules */
+  height: auto !important;
+  background: transparent !important;
+  object-fit: cover !important;
 }
 .drawer-hero-cap {
   left: 0 !important;
@@ -2752,12 +2730,10 @@ html, body { font-size: 1rem; }
 
 /* Collectible Archival Profile Card — Person Dossier Drawer Polish */
 .drawer-sheet {
-  background: #faf6ee;
+  background: #fffdf9;
   border-left: 1px solid rgba(168, 152, 126, 0.32);
 }
-.drawer-hero-plate {
-  border-bottom: 1px solid rgba(168, 152, 126, 0.28);
-}
+.drawer-hero-plate { display: none !important; }
 .fact-row-physical {
   background: rgba(197, 147, 56, 0.08);
   border: 1px solid rgba(197, 147, 56, 0.26);
@@ -2811,10 +2787,7 @@ html, body { font-size: 1rem; }
     max-width: 100vw !important;
     border-radius: 0 !important;
   }
-  .drawer-hero-plate {
-    height: 168px !important;
-    max-height: 168px !important;
-  }
+  .drawer-hero-plate { display: none !important; height: 0 !important; max-height: 0 !important; }
   .person-head {
     padding: 14px 16px 12px !important;
   }
@@ -2831,7 +2804,8 @@ html, body { font-size: 1rem; }
     margin-top: 10px;
   }
   .drawer-body {
-    padding: 14px 16px 28px !important;
+    padding: 8px 16px 40px !important;
+    background: #fffdf9 !important;
   }
 }
 
@@ -2937,10 +2911,9 @@ html, body { font-size: 1rem; }
   cursor: pointer;
 }
 
-/* Hero plate scrim & Plate pill */
+/* Hero plate scrim & Plate pill — retired */
 .drawer-hero-plate {
-  position: relative !important;
-  overflow: hidden !important;
+  display: none !important;
 }
 .drawer-hero-cap {
   padding: 44px 16px 12px 16px !important;
@@ -3061,16 +3034,13 @@ html, body { font-size: 1rem; }
     border-radius: 0 !important;
     border: none !important;
   }
-  .drawer-hero-plate {
-    height: 196px !important;
-    max-height: 196px !important;
-  }
-  .drawer-hero-plate img {
-    height: 196px !important;
-  }
+  .drawer-hero-plate,
+  .drawer-hero-plate img,
   .drawer-hero-plate img[src*="obit"],
   .drawer-hero-plate img[src*="portrait"] {
-    height: 210px !important;
+    display: none !important;
+    height: 0 !important;
+    max-height: 0 !important;
   }
   .drawer-tabs {
     padding: 6px 14px 0 !important;
@@ -4411,15 +4381,9 @@ body {
 }
 
 /* --- 4. Museum-Grade Person Dossier Sheet --- */
-.drawer-hero-plate {
-  position: relative;
-}
+.drawer-hero-plate,
 .drawer-hero-plate::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(20, 16, 12, 0.18) 0%, rgba(20, 16, 12, 0) 42%, rgba(20, 16, 12, 0.72) 100%);
-  pointer-events: none;
+  display: none !important;
 }
 .drawer-close {
   background: rgba(255, 253, 249, 0.90) !important;
@@ -4434,8 +4398,8 @@ body {
   transform: scale(0.92);
 }
 .person-head {
-  background: linear-gradient(180deg, #FFFDF9 0%, #FAF7F1 100%) !important;
-  border-bottom: 1px solid var(--line) !important;
+  background: #fffdf9 !important;
+  border-bottom: 0 !important;
 }
 .person-avatar {
   box-shadow: 0 4px 14px rgba(28, 23, 18, 0.10), 0 0 0 2.5px #FFFDF9, 0 0 0 3.5px rgba(179, 131, 58, 0.28) !important;
@@ -5941,7 +5905,7 @@ a,
 .artifact-card {
   content-visibility: auto;
 }
-.chr-story-card { contain-intrinsic-size: auto 320px; }
+.chr-story-card { contain-intrinsic-size: auto 220px; }
 .chr-milestone { contain-intrinsic-size: auto 150px; }
 .artifact-card { contain-intrinsic-size: auto 340px; }
 
@@ -7168,26 +7132,27 @@ html[data-text-size="xl"] .journey-pathway-select { min-height: 44px; }
   border: 0 !important;
   box-shadow: none !important;
   background: transparent !important;
-  padding: 0 0 28px !important;
-  margin: 0 0 8px;
+  padding: 0 0 14px !important;
+  margin: 0 0 4px;
   border-bottom: 1px solid #efebe3;
   border-radius: 0 !important;
 }
 .chr-story-media {
   border-radius: 14px;
   overflow: hidden;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
+  max-height: 180px;
 }
 .chr-story-title {
   font-family: var(--serif);
-  font-size: 1.5rem;
-  line-height: 1.2;
+  font-size: 1.2rem;
+  line-height: 1.25;
   letter-spacing: -0.02em;
-  margin: 6px 0 10px;
+  margin: 4px 0 6px;
 }
 .chr-story-prose {
-  font-size: 1.02rem;
-  line-height: 1.55;
+  font-size: 0.9rem;
+  line-height: 1.5;
   color: #3a3732;
 }
 .sr-title {
@@ -7614,22 +7579,22 @@ html[data-text-size="xl"] .person-head-clean .person-identity {
 .search-person .si-body { flex: 1; min-width: 0; }
 .search-person .si-dot { display: none !important; }
 
-/* Profile facts — clean vital block */
+/* Profile facts — visual centerpiece */
 .life-facts {
   display: flex;
   flex-direction: column;
   gap: 0;
-  margin: 0 0 22px;
-  padding: 4px 0 2px;
-  border-top: 1px solid rgba(28, 24, 18, 0.08);
-  border-bottom: 1px solid rgba(28, 24, 18, 0.08);
+  margin: 4px 0 26px;
+  padding: 6px 0 4px;
+  border-top: 1.5px solid rgba(28, 24, 18, 0.12);
+  border-bottom: 1.5px solid rgba(28, 24, 18, 0.12);
 }
 .life-fact {
   display: grid;
   grid-template-columns: 4.75rem 1fr;
   gap: 12px;
   align-items: baseline;
-  padding: 11px 0;
+  padding: 13px 0;
   border-bottom: 1px solid rgba(28, 24, 18, 0.05);
 }
 .life-fact:last-child { border-bottom: 0; }
@@ -7644,7 +7609,7 @@ html[data-text-size="xl"] .person-head-clean .person-identity {
 }
 .life-fact-value {
   font-family: var(--serif);
-  font-size: 1.0625rem;
+  font-size: 1.125rem;
   line-height: 1.4;
   color: #1c1915;
   font-weight: 450;
@@ -7654,11 +7619,16 @@ html[data-text-size="xl"] .person-head-clean .person-identity {
 .dossier-bio {
   font-family: var(--serif);
   font-size: 1.0625rem;
-  line-height: 1.7;
+  line-height: 1.55;
   color: #2a2620;
   margin: 0;
 }
-.dossier-bio.is-collapsed { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.dossier-bio.is-collapsed {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .dossier-bio.is-expanded { display: block; -webkit-line-clamp: unset; overflow: visible; }
 .bio-more {
   appearance: none;
@@ -7713,11 +7683,11 @@ html[data-text-size="xl"] .person-head-clean .person-identity {
   align-self: center;
 }
 
-/* Profile header — album quiet */
+/* Profile header — single framed portrait on cream paper */
 .person-head-clean {
-  padding: 18px 20px 14px !important;
+  padding: 20px 20px 16px !important;
   background: #fffdf9 !important;
-  border-bottom: 1px solid rgba(28, 24, 18, 0.06) !important;
+  border-bottom: 0 !important;
 }
 .person-name {
   font-family: "Newsreader", Georgia, serif !important;
@@ -7755,9 +7725,10 @@ html[data-text-size="xl"] .person-head-clean .person-identity {
   box-shadow: none !important;
   flex: 0 0 auto;
 }
-.person-head-clean.no-hero {
-  padding-top: 28px !important;
-  padding-bottom: 20px !important;
+.person-head-clean.no-hero,
+.person-head-clean.has-portrait {
+  padding-top: 22px !important;
+  padding-bottom: 18px !important;
 }
 .person-head-clean.no-hero .person-avatar.avatar-lg {
   width: 72px !important;
@@ -7767,30 +7738,102 @@ html[data-text-size="xl"] .person-head-clean .person-identity {
   flex-basis: 72px !important;
   font-size: 1.5rem !important;
 }
-.drawer-body.dossier-story-first {
-  padding: 18px 20px 36px !important;
-  background: #fffdf9;
+.person-portrait-frame {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  flex: 0 0 auto;
+  width: 96px;
+  height: 120px;
+  border-radius: 20px;
+  overflow: hidden;
+  cursor: zoom-in;
+  background: #efe8dc;
+  box-shadow:
+    0 0 0 1px rgba(28, 24, 18, 0.08),
+    0 8px 22px rgba(28, 24, 18, 0.12);
+  transition: transform 160ms ease, box-shadow 160ms ease;
 }
-.drawer-hero-plate {
-  margin: 0 !important;
-  border-bottom: 0 !important;
+.person-portrait-frame:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 0 0 1px rgba(28, 24, 18, 0.1),
+    0 12px 28px rgba(28, 24, 18, 0.14);
 }
-.drawer-hero-plate img {
-  height: min(42vw, 280px) !important;
-  max-height: 300px !important;
+.person-portrait-frame img {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
   object-position: 50% 18%;
+  display: block;
+}
+.person-portrait-frame.avatar-crop-mike img { object-position: 62% 22%; }
+.person-portrait-frame.avatar-crop-amy img { object-position: 70% 22%; }
+.person-portrait-frame.avatar-crop-jwh img { object-position: 28% 16%; }
+.person-portrait-frame.avatar-crop-mat img { object-position: 42% 20%; }
+
+.drawer-back-profile {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  padding: 0 0 14px;
+  margin: 0 0 4px;
+  font-family: var(--sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #8a6230;
+  cursor: pointer;
+  letter-spacing: 0.01em;
+}
+.drawer-back-profile:hover { color: #6a4a20; text-decoration: underline; text-underline-offset: 3px; }
+
+.drawer-body.dossier-story-first {
+  padding: 8px 20px 48px !important;
+  background: #fffdf9 !important;
 }
 @media (max-width: 720px) {
-  .drawer-hero-plate img {
-    height: 220px !important;
-    max-height: 220px !important;
+  .person-portrait-frame {
+    width: 88px;
+    height: 112px;
+    border-radius: 18px;
   }
   .life-fact { grid-template-columns: 4.25rem 1fr; gap: 10px; }
-  .life-fact-value { font-size: 1rem; }
+  .life-fact-value { font-size: 1.0625rem; }
 }
 
-/* Peek card — quieter, album-like */
+/* Continuous paper — kill mid-drawer seams */
+.drawer-sheet,
+#person-drawer .drawer-sheet,
+#person-drawer-content,
+.person-head,
+.person-head-clean,
+.person-head.person-head-clean,
+.drawer-body,
+.drawer-body.dossier-story-first {
+  background: #fffdf9 !important;
+  background-image: none !important;
+  border-bottom-color: transparent !important;
+}
+.person-head,
+.person-head-clean {
+  border-bottom: 0 !important;
+  box-shadow: none !important;
+}
+#person-drawer-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background: #fffdf9 !important;
+}
+.drawer-body.dossier-story-first {
+  flex: 1 1 auto;
+}
+
+/* Peek card — photo, name, dates/rel, path, Explore Branch only */
 .peek-card {
   padding: 12px 14px 10px !important;
   border-radius: 20px !important;
@@ -7808,11 +7851,8 @@ html[data-text-size="xl"] .person-head-clean .person-identity {
   font-size: 1.125rem !important;
   letter-spacing: -0.015em;
 }
-.peek-tap-hint {
-  font-size: 0.625rem !important;
-  letter-spacing: 0.07em !important;
-  color: #a89f90 !important;
-}
+.peek-badge,
+.peek-tap-hint { display: none !important; }
 .peek-btn-quiet {
   font-size: 0.78125rem !important;
   color: #7a6540 !important;
@@ -7825,31 +7865,51 @@ html[data-text-size="xl"] .person-head-clean .person-identity {
 .avatar-crop-jwh img { object-position: 28% 16% !important; }
 .avatar-crop-mat img { object-position: 42% 20% !important; }
 
-/* Stories — airier cards */
+/* Stories tab — tighter cards, less empty bottom space */
 .chr-story-card {
-  border-radius: 16px !important;
-  border: 1px solid rgba(28, 24, 18, 0.07) !important;
-  box-shadow: 0 8px 24px rgba(28, 24, 18, 0.05) !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid #efebe3 !important;
+  box-shadow: none !important;
   overflow: hidden;
-  background: #fffdf9 !important;
+  background: transparent !important;
+  padding: 0 0 6px !important;
+  margin: 0 0 0 !important;
+  contain-intrinsic-size: auto 180px !important;
 }
-.chr-story-inner { padding: 18px 18px 16px !important; }
+.chr-story-inner { padding: 8px 2px 2px !important; }
 .chr-story-title {
-  font-size: 1.25rem !important;
+  font-size: 1.125rem !important;
   letter-spacing: -0.02em;
   line-height: 1.25 !important;
+  margin: 2px 0 4px !important;
 }
 .chr-story-prose {
-  font-size: 0.9375rem !important;
-  line-height: 1.65 !important;
+  font-size: 0.875rem !important;
+  line-height: 1.45 !important;
   color: #4a453c !important;
+  margin: 0 !important;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
-.chr-story-faces { margin-top: 10px !important; }
+.chr-story-faces { margin-top: 6px !important; margin-bottom: 0 !important; }
 .chr-story-face {
-  width: 30px !important;
-  height: 30px !important;
+  width: 26px !important;
+  height: 26px !important;
   box-shadow: 0 0 0 2px #fffdf9, 0 2px 6px rgba(28,24,18,0.1) !important;
 }
+.chr-story-actions-row { margin: 4px 0 0 !important; padding: 0 !important; }
+.chr-story-media,
+.chr-story-svg-banner {
+  max-height: 150px !important;
+  margin-bottom: 0 !important;
+  border-radius: 12px !important;
+  overflow: hidden;
+}
+.chr-story-media img { max-height: 150px !important; }
+.chr-story-svg-banner .svg-banner-wrap { min-height: 96px !important; padding: 16px 18px !important; }
 
 /* Places journey dock — quieter chrome */
 .journey-dock {
