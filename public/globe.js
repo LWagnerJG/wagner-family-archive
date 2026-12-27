@@ -533,16 +533,79 @@ export function createArchivalGlobe(host, opts) {
     if (!map || !maplibreglRef) return;
     if (travelerMarker) {
       const el = travelerMarker.getElement();
-      if (el) el.style.setProperty("--traveler-c", color || "#B3833A");
+      if (el) {
+        el.style.setProperty("--traveler-c", color || "#B3833A");
+        el.classList.toggle("is-traveling", journeyMode === "travel" && journeyPlaying);
+      }
       return;
     }
     const el = document.createElement("div");
     el.className = "ml-traveler";
     el.style.setProperty("--traveler-c", color || "#B3833A");
-    el.innerHTML = '<span class="ml-traveler-ring"></span><span class="ml-traveler-core"></span>';
+    el.innerHTML = '<span class="ml-traveler-ring"></span><span class="ml-traveler-ring ml-traveler-ring-2"></span><span class="ml-traveler-core"></span>';
     travelerMarker = new maplibreglRef.Marker({ element: el, anchor: "center", offset: [0, 0] })
       .setLngLat([0, 0])
       .addTo(map);
+  }
+
+  function setProgressTrail(coords, color) {
+    if (!map || !mapLoaded) return;
+    const src = map.getSource("migration-progress");
+    if (!src) return;
+    if (!coords || coords.length < 2) {
+      src.setData({ type: "FeatureCollection", features: [] });
+      return;
+    }
+    src.setData({
+      type: "FeatureCollection",
+      features: [{
+        type: "Feature",
+        properties: { color: color || "#B3833A" },
+        geometry: { type: "LineString", coordinates: coords },
+      }],
+    });
+  }
+
+  function progressCoordsThrough(stopIdx, frac = 1) {
+    const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId);
+    if (!pw || !pw.waypoints.length) return [];
+    const coords = [];
+    const limit = Math.max(0, Math.min(pw.waypoints.length - 1, stopIdx));
+    for (let i = 0; i < limit; i++) {
+      const seg = pw.segments[i];
+      if (seg?.coords?.length) {
+        if (!coords.length) coords.push(...seg.coords);
+        else coords.push(...seg.coords.slice(1));
+      } else {
+        const a = pw.waypoints[i], b = pw.waypoints[i + 1];
+        if (a && b) {
+          if (!coords.length) coords.push([a.lng, a.lat]);
+          coords.push([b.lng, b.lat]);
+        }
+      }
+    }
+    if (frac > 0 && frac < 1 && limit < pw.waypoints.length - 1) {
+      const seg = pw.segments[limit];
+      if (seg?.coords?.length) {
+        const fIdx = frac * (seg.coords.length - 1);
+        const i0 = Math.floor(fIdx);
+        const i1 = Math.min(seg.coords.length - 1, i0 + 1);
+        const f = fIdx - i0;
+        const partial = seg.coords.slice(0, i1 + 1).map((c) => c.slice());
+        if (partial.length) {
+          const last = [
+            seg.coords[i0][0] + (seg.coords[i1][0] - seg.coords[i0][0]) * f,
+            seg.coords[i0][1] + (seg.coords[i1][1] - seg.coords[i0][1]) * f,
+          ];
+          partial[partial.length - 1] = last;
+          if (!coords.length) coords.push(...partial);
+          else coords.push(...partial.slice(1));
+        }
+      }
+    } else if (limit >= 0 && pw.waypoints[limit] && !coords.length) {
+      coords.push([pw.waypoints[limit].lng, pw.waypoints[limit].lat]);
+    }
+    return coords;
   }
 
   let _labelLayoutAt = 0;
@@ -668,6 +731,7 @@ export function createArchivalGlobe(host, opts) {
     const lat = pts[i0][1] + (pts[i1][1] - pts[i0][1]) * frac;
     const zoom = from.zoom + (to.zoom - from.zoom) * t;
     moveTraveler(lon, lat, pw.color);
+    setProgressTrail(progressCoordsThrough(activeStopIndex, t), pw.color);
     if ((now - journeyLegStart) % 48 < 20) cameraFollow(lon, lat, zoom, 0);
 
     if (t >= 1) {
@@ -676,6 +740,7 @@ export function createArchivalGlobe(host, opts) {
       journeyLegStart = now;
       const stop = pw.waypoints[activeStopIndex];
       moveTraveler(stop.lng, stop.lat, pw.color);
+      setProgressTrail(progressCoordsThrough(activeStopIndex, 1), pw.color);
       cameraTo(stop.lng, stop.lat, stop.zoom || 6.4, 520);
       syncPathwaysOnMap(false);
       emitJourney({ arrived: true });
@@ -711,9 +776,12 @@ export function createArchivalGlobe(host, opts) {
     const thinFeatures = [];
     const famFeatures = [];
     const activeSegFeatures = [];
+    const aheadFeatures = [];
     for (const pw of PATHWAY_GEOMS) {
       if (pw.id !== activePathwayId) continue;
       for (const seg of pw.segments) {
+        const traveled = seg.index < activeStopIndex || (seg.index === activeStopIndex && journeyMode !== "travel");
+        const currentLeg = seg.index === activeStopIndex && journeyMode === "travel";
         const feat = {
           type: "Feature",
           properties: {
@@ -722,16 +790,26 @@ export function createArchivalGlobe(host, opts) {
             focused: true,
             single: true,
             proof: seg.proof,
+            ahead: !traveled && !currentLeg,
           },
           geometry: { type: "LineString", coordinates: seg.coords },
         };
+        // Ahead-of-traveler legs stay faint; traveled legs + progress trail carry the story.
+        if (!traveled && !currentLeg) {
+          aheadFeatures.push(feat);
+          continue;
+        }
+        if (currentLeg) {
+          // Current leg is drawn by the progressive trail while traveling.
+          continue;
+        }
         if (seg.proof === "thinBridge") thinFeatures.push(feat);
         else if (seg.proof === "family") famFeatures.push(feat);
         else docFeatures.push(feat);
         if (activeStopIndex > 0 && seg.index === activeStopIndex) activeSegFeatures.push(feat);
       }
     }
-    return { docFeatures, thinFeatures, famFeatures, activeSegFeatures };
+    return { docFeatures, thinFeatures, famFeatures, activeSegFeatures, aheadFeatures };
   }
 
   function syncPathwaysOnMap(flyToFocus = false) {
@@ -743,6 +821,9 @@ export function createArchivalGlobe(host, opts) {
       "migration-arcs-thin",
       "migration-arcs-family",
       "migration-active-seg",
+      "migration-arcs-ahead",
+      "migration-progress-glow",
+      "migration-progress",
       "migration-pulses-glow",
       "migration-pulses",
     ].forEach((lid) => {
@@ -754,6 +835,7 @@ export function createArchivalGlobe(host, opts) {
     if (!pathwaysEnabled) {
       stopPulse();
       clearTraveler();
+      setProgressTrail([]);
       markers.forEach((m) => m.getElement().classList.remove("is-dimmed"));
       layoutLabels();
       return;
@@ -762,11 +844,12 @@ export function createArchivalGlobe(host, opts) {
     const pw = PATHWAY_GEOMS.find((p) => p.id === activePathwayId) || PATHWAY_GEOMS[0];
     if (!pw) return;
 
-    const { docFeatures, thinFeatures, famFeatures, activeSegFeatures } = buildArcFeatures();
+    const { docFeatures, thinFeatures, famFeatures, activeSegFeatures, aheadFeatures } = buildArcFeatures();
     map.getSource("migration-arcs-documented")?.setData({ type: "FeatureCollection", features: docFeatures });
     map.getSource("migration-arcs-thin")?.setData({ type: "FeatureCollection", features: thinFeatures });
     map.getSource("migration-arcs-family")?.setData({ type: "FeatureCollection", features: famFeatures });
     map.getSource("migration-active-seg")?.setData({ type: "FeatureCollection", features: activeSegFeatures });
+    map.getSource("migration-arcs-ahead")?.setData({ type: "FeatureCollection", features: aheadFeatures || [] });
 
     markers.forEach((m) => m.getElement().classList.toggle("is-dimmed", true));
     layoutLabels();
@@ -797,6 +880,7 @@ export function createArchivalGlobe(host, opts) {
 
     const cur = pw.waypoints[Math.max(0, activeStopIndex)] || pw.waypoints[0];
     if (cur) moveTraveler(cur.lng, cur.lat, pw.color);
+    setProgressTrail(progressCoordsThrough(activeStopIndex, 1), pw.color);
 
     if (flyToFocus && cur) {
       cameraTo(cur.lng, cur.lat, cur.zoom || 6.4, 720);
@@ -997,6 +1081,8 @@ export function createArchivalGlobe(host, opts) {
       map.addSource("migration-arcs-thin", { type: "geojson", data: emptyFC });
       map.addSource("migration-arcs-family", { type: "geojson", data: emptyFC });
       map.addSource("migration-active-seg", { type: "geojson", data: emptyFC });
+      map.addSource("migration-progress", { type: "geojson", data: emptyFC });
+      map.addSource("migration-arcs-ahead", { type: "geojson", data: emptyFC });
       map.addSource("migration-pulses", { type: "geojson", data: emptyFC });
 
       // Soft warm outer halo for documented arcs
@@ -1065,6 +1151,45 @@ export function createArchivalGlobe(host, opts) {
           "line-width": 7.5,
           "line-blur": 4,
           "line-opacity": 0.48,
+        },
+      });
+
+      // Faint untraveled route ahead of the traveler
+      map.addLayer({
+        id: "migration-arcs-ahead",
+        type: "line",
+        source: "migration-arcs-ahead",
+        layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 1, 2.0, 6, 2.4, 12, 2.8],
+          "line-opacity": 0.22,
+          "line-dasharray": [1.2, 1.6],
+        },
+      });
+
+      // Progressive trail drawn behind the traveler
+      map.addLayer({
+        id: "migration-progress-glow",
+        type: "line",
+        source: "migration-progress",
+        layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": 10,
+          "line-blur": 4,
+          "line-opacity": 0.35,
+        },
+      });
+      map.addLayer({
+        id: "migration-progress",
+        type: "line",
+        source: "migration-progress",
+        layout: { "line-cap": "round", "line-join": "round", visibility: "none" },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 1, 4.2, 6, 5.2, 12, 6],
+          "line-opacity": 0.96,
         },
       });
 
