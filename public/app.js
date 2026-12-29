@@ -947,7 +947,7 @@ function personExtraPhotosHtml(p, excludeUrl = "") {
 }
 
 async function init() {
-  const res = await fetch("/data/archive.json?v=63");
+  const res = await fetch("/data/archive.json?v=64");
   state.data = await res.json();
 
   state.data.branches.forEach((b) => byId.branches.set(b.id, b));
