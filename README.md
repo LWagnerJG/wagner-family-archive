@@ -53,3 +53,7 @@ CLOUDFLARE_API_TOKEN=... npx wrangler deploy
 ```
 
 Set the Cloudflare token in your environment. Never write it into the repo.
+
+## Data split (performance)
+
+`public/data/archive-core.json` and `public/data/archive-extra.json` are generated from `public/data/archive.json` by `node scripts/split-archive.mjs`. The Vercel build runs that script, so edit only `archive.json`.

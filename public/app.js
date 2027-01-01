@@ -1,6 +1,30 @@
 // Wagner Family Archive — Interactive Archival Web App (v14)
-import { createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } from "./globe.js?v=63";
-import { ILLUSTRATED_STORIES } from "./stories.js?v=46";
+// Perf: Places (globe.js) and illustrated stories (stories.js) load on demand, not before the Tree paints.
+let createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById;
+let ILLUSTRATED_STORIES = [];
+let _globeModPromise = null;
+function loadGlobeModule() {
+  if (!_globeModPromise) {
+    _globeModPromise = import("./globe.js?v=63").then((m) => {
+      ({ createArchivalGlobe, GLOBE_PRESETS, MIGRATION_PATHWAYS, listPathways, getPathwayById } = m);
+      return m;
+    }).catch((err) => { _globeModPromise = null; throw err; });
+  }
+  return _globeModPromise;
+}
+let _storiesModPromise = null;
+let _storiesLoaded = false;
+function _storiesModPromiseResolved() { return _storiesLoaded; }
+function loadStoriesModule() {
+  if (!_storiesModPromise) {
+    _storiesModPromise = import("./stories.js?v=46").then((m) => {
+      ILLUSTRATED_STORIES = m.ILLUSTRATED_STORIES || [];
+      _storiesLoaded = true;
+      return m;
+    }).catch((err) => { _storiesModPromise = null; throw err; });
+  }
+  return _storiesModPromise;
+}
 
 const state = {
   data: null,
@@ -946,10 +970,14 @@ function personExtraPhotosHtml(p, excludeUrl = "") {
     + "</div></section>";
 }
 
-async function init() {
-  const res = await fetch("/data/archive.json?v=68");
-  state.data = await res.json();
+// Perf: the archive is split into archive-core.json (Tree/Search/Places) and archive-extra.json
+// (profile notes, source write-ups, stories, book chapters). Extra loads right after first paint.
+let archiveDetailsReady = false;
+let archiveDetailsPromise = null;
+const ARCHIVE_V = "68";
 
+function indexArchiveData() {
+  byId.branches.clear(); byId.places.clear(); byId.sources.clear(); byId.people.clear(); byId.ahnen.clear();
   state.data.branches.forEach((b) => byId.branches.set(b.id, b));
   state.data.places.forEach((pl) => byId.places.set(pl.id, pl));
   state.data.sources.forEach((s) => byId.sources.set(s.id, s));
@@ -964,6 +992,72 @@ async function init() {
     byId.people.set(p.id, p);
     if (p.ahnen) byId.ahnen.set(p.ahnen, p);
   });
+}
+
+function mergeArchiveExtra(extra) {
+  for (const p of state.data.people) {
+    const d = extra.people && extra.people[p.id];
+    if (d) Object.assign(p, d);
+  }
+  for (const s of state.data.sources) {
+    const d = extra.sources && extra.sources[s.id];
+    if (d) Object.assign(s, d);
+  }
+  state.data.stories = extra.stories || [];
+  state.data.chapters = extra.chapters || [];
+  byId.stories = new Map();
+  state.data.stories.forEach((st) => byId.stories.set(st.id, st));
+  state.chronicleItems = buildUnifiedChronicle();
+}
+
+async function fetchFullArchive() {
+  const res = await fetch("/data/archive.json?v=" + ARCHIVE_V);
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return res.json();
+}
+
+function loadArchiveDetails() {
+  if (archiveDetailsPromise) return archiveDetailsPromise;
+  archiveDetailsPromise = (async () => {
+    try {
+      const res = await fetch("/data/archive-extra.json?v=" + ARCHIVE_V);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const extra = await res.json();
+      if (state.data.__split && extra.hash && state.data.__split !== extra.hash) throw new Error("split mismatch");
+      mergeArchiveExtra(extra);
+    } catch (err) {
+      // Split files missing or out of date: fall back to the full archive so nothing is lost.
+      console.warn("Archive details fallback:", err && err.message);
+      const full = await fetchFullArchive();
+      state.data = full;
+      indexArchiveData();
+      state.data.people.forEach((p) => { p._haystack = personSearchHaystack(p); });
+      state.chronicleItems = buildUnifiedChronicle();
+    }
+    archiveDetailsReady = true;
+  })();
+  return archiveDetailsPromise;
+}
+
+function whenArchiveDetails(fn) {
+  if (archiveDetailsReady) { fn(); return; }
+  loadArchiveDetails().then(fn, fn);
+}
+
+async function init() {
+  let core = null;
+  try {
+    const res = await fetch("/data/archive-core.json?v=" + ARCHIVE_V);
+    if (res.ok) core = await res.json();
+  } catch (e) { core = null; }
+  if (core && core.__split) {
+    state.data = core;
+  } else {
+    state.data = await fetchFullArchive();
+    archiveDetailsReady = true;
+  }
+
+  indexArchiveData();
   state.maxGen = state.data.meta?.maxGeneration || 34;
   state.data.people.forEach((p) => { p._haystack = personSearchHaystack(p); });
   state.chronicleItems = buildUnifiedChronicle();
@@ -981,6 +1075,21 @@ async function init() {
   bindGlobalChrome();
   renderBranchMenu();
   render();
+
+  if (!archiveDetailsReady) {
+    const startDetails = () => loadArchiveDetails().then(() => {
+      // Refresh only views that show deferred text; the Tree itself does not change.
+      if (state.view !== "tree") render();
+      const pd = document.getElementById("person-drawer");
+      if (pd && pd.getAttribute("aria-hidden") === "false") renderPersonDrawer();
+    }).catch(() => {});
+    if ("requestIdleCallback" in window) requestIdleCallback(startDetails, { timeout: 1500 });
+    else setTimeout(startDetails, 200);
+  }
+  // Warm the on-demand modules once the Tree is up, so tabs open instantly.
+  const warm = () => { loadGlobeModule().catch(() => {}); loadStoriesModule().catch(() => {}); };
+  if ("requestIdleCallback" in window) requestIdleCallback(warm, { timeout: 4000 });
+  else setTimeout(warm, 1500);
 }
 
 // ===== GLOBAL CHROME =====
@@ -1147,6 +1256,18 @@ function updateBranchButton() {
 
 function setView(v) {
   if (v === "timeline") v = "chronicle";
+  if (v !== "tree" && !archiveDetailsReady) {
+    whenArchiveDetails(() => setView(v));
+    return;
+  }
+  if (v === "places" && !listPathways) {
+    loadGlobeModule().then(() => setView(v)).catch(() => {});
+    return;
+  }
+  if ((v === "chronicle" || v === "summary") && !_storiesModPromiseResolved()) {
+    loadStoriesModule().then(() => setView(v)).catch(() => {});
+    return;
+  }
   if (v !== "places" && state.globe) {
     state.globe.destroy();
     state.globe = null;
@@ -4063,6 +4184,10 @@ function renderSummaryView() {
 
 // ===== PERSON SLIDE-OVER DRAWER =====
 function openPerson(personId, tab = "story") {
+  if (!archiveDetailsReady) {
+    whenArchiveDetails(() => openPerson(personId, tab));
+    return;
+  }
   const p = byId.people.get(personId);
   if (!p) return;
   state.selectedPersonId = personId;
@@ -4353,6 +4478,10 @@ function renderPersonDrawer() {
 
 // ===== DARK FULL-SCREEN ARTIFACT LIGHTBOX =====
 function openLightbox(sourceId, listIds = null) {
+  if (!archiveDetailsReady) {
+    whenArchiveDetails(() => openLightbox(sourceId, listIds));
+    return;
+  }
   state.lightboxList = listIds || state.data.sources.map((s) => s.id);
   state.lightboxSourceId = sourceId;
   state.lightboxZoomed = false;
@@ -4523,6 +4652,10 @@ function personSearchHaystack(p) {
   return [p.name, p.givenName, p.surname, p.relationship, nicknamesFor(p).join(" "), places, bp ? bp.name : "", p.summary].filter(Boolean).join(" ").toLowerCase();
 }
 function renderSearchResults(q) {
+  if (!archiveDetailsReady) {
+    whenArchiveDetails(() => renderSearchResults(q));
+    return;
+  }
   const term = q.trim().toLowerCase();
   const res = document.getElementById("search-results");
   const tokens = term.split(/\s+/).filter(Boolean);
@@ -5620,6 +5753,10 @@ function getAllNotableChains() {
 }
 
 function openNotableDrawer(chainId = null) {
+  if (!archiveDetailsReady) {
+    whenArchiveDetails(() => openNotableDrawer(chainId));
+    return;
+  }
   if (chainId) state.notableChainId = chainId;
   const el = document.getElementById("notable-drawer");
   if (!el) return;
@@ -5684,6 +5821,10 @@ function renderNotableDrawer() {
 }
 
 function openStoryReader(storyId) {
+  if (!archiveDetailsReady) {
+    whenArchiveDetails(() => openStoryReader(storyId));
+    return;
+  }
   if (!storyId || !byId.stories?.has(storyId)) return;
   state.activeStoryId = storyId;
   document.getElementById("story-reader-drawer")?.setAttribute("aria-hidden", "false");
